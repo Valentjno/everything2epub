@@ -18,6 +18,14 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
   requirements table and a manual no-agent flow.
 
 ### Added
+- **Remote/OpenAI endpoint support**: `Translator` now auto-detects endpoint
+  flavor (local → llama.cpp params incl. `top_k`/`repeat_penalty`; remote →
+  plain OpenAI params), sends `Authorization: Bearer` when `E2E_API_KEY`/`api_key`
+  is set, and includes the `model` field when `model_name` is configured
+  (`--endpoint-flavor`, `--api-key`, `--model-name` CLI flags). Clarified in the
+  FAQ: a coding agent's own model (Claude/GPT via OpenCode/Codex) is *not* a
+  chat-completions endpoint and is not needed — the agent orchestrates this CLI,
+  which translates with a small local MT model (or your chosen endpoint).
 - **OCR engine for scanned PDFs** (`pdf_engine = "ocr"`): pages rendered with
   `pdftoppm`, read by PaddleOCR-VL-1.8 (official GGUF + `--mmproj` via llama.cpp,
   prompt `OCR:`, temp 0) into per-page Markdown; running headers/page numbers

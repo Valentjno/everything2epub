@@ -22,6 +22,9 @@ class Settings:
     source_language: str = "auto"
     # model / server
     endpoint: str = ""  # es. http://127.0.0.1:8091/v1 (se gia' in esecuzione)
+    endpoint_flavor: str = "auto"  # auto | llamacpp | openai (auto: locale->llamacpp)
+    api_key: str = ""  # solo per endpoint remoti; preferisci env E2E_API_KEY
+    model_name: str = ""  # campo "model" se il server lo richiede (cloud/vLLM)
     model_path: str = ""
     llama_server: str = ""
     port: int = 8091
@@ -64,6 +67,9 @@ class Settings:
             "TARGET_LANGUAGE": "target_language",
             "SOURCE_LANGUAGE": "source_language",
             "ENDPOINT": "endpoint",
+            "ENDPOINT_FLAVOR": "endpoint_flavor",
+            "API_KEY": "api_key",
+            "MODEL_NAME": "model_name",
             "MODEL_PATH": "model_path",
             "LLAMA_SERVER": "llama_server",
             "PORT": "port",
@@ -119,6 +125,9 @@ _SECTION_MAP = {
     "target": {"language": "target_language", "source_language": "source_language"},
     "model": {
         "endpoint": "endpoint",
+        "endpoint_flavor": "endpoint_flavor",
+        "api_key": "api_key",
+        "model_name": "model_name",
         "model_path": "model_path",
         "llama_server": "llama_server",
         "port": "port",

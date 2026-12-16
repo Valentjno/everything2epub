@@ -60,7 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", dest="target", help="lingua di destinazione (it, en, fr, ...)")
     p.add_argument("--from-lang", dest="source", help="lingua sorgente (auto se omessa)")
     p.add_argument("--model-path", help="GGUF Hy-MT3 (avvia llama-server automaticamente)")
-    p.add_argument("--endpoint", help="endpoint llama.cpp gia' attivo, es. http://127.0.0.1:8091/v1")
+    p.add_argument("--endpoint", help="endpoint OpenAI-compatible gia' attivo, es. http://127.0.0.1:8091/v1")
+    p.add_argument("--endpoint-flavor", choices=["auto", "llamacpp", "openai"],
+                   help="auto: locale=llamacpp, remoto=openai (niente top_k/repeat_penalty)")
+    p.add_argument("--api-key", help="chiave API per endpoint remoti (preferisci env E2E_API_KEY)")
+    p.add_argument("--model-name", help="campo model per server che lo richiedono (cloud/vLLM)")
     p.add_argument("--llama-server", help="percorso del binario llama-server")
     p.add_argument("--port", type=int, help="porta per il server avviato da noi")
     p.add_argument("--workers", type=int, help="richieste parallele")
@@ -108,6 +112,12 @@ def main(argv: list[str] | None = None) -> int:
         settings.model_path = args.model_path
     if args.endpoint:
         settings.endpoint = args.endpoint
+    if args.endpoint_flavor:
+        settings.endpoint_flavor = args.endpoint_flavor
+    if args.api_key:
+        settings.api_key = args.api_key
+    if args.model_name:
+        settings.model_name = args.model_name
     if args.llama_server:
         settings.llama_server = args.llama_server
     if args.port:

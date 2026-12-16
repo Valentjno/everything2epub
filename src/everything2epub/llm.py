@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .config import Settings
 
@@ -131,8 +132,27 @@ class Glossary:
         return f"Reference the following translations:\n{lines}\n\n"
 
 
+def _is_local_endpoint(endpoint: str) -> bool:
+    """True se l'hostname e' locale/privato (llama.cpp, LM Studio, Ollama...)."""
+    host = (urlparse(endpoint).hostname or "").lower()
+    if host in ("localhost", "::1") or host.endswith(".local") or "." not in host:
+        return True
+    parts = host.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        a, b = int(parts[0]), int(parts[1])
+        return a in (10, 127) or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+    return False
+
+
 class Translator:
-    """Traduce blocchi di testo via API OpenAI-compatible di llama.cpp."""
+    """Traduce blocchi di testo via API OpenAI-compatible (chat completions).
+
+    Flavor ``llamacpp`` (default per endpoint locali): invia anche i parametri
+    specifici di llama.cpp (`top_k`, `repeat_penalty`) e non richiede chiave.
+    Flavor ``openai`` (endpoint remoti/cloud): niente parametri non standard,
+    `Authorization: Bearer <api_key>` se impostata, campo `model` se impostato.
+    Con ``endpoint_flavor="auto"`` la scelta segue la localita' dell'host.
+    """
 
     def __init__(
         self,
@@ -149,6 +169,35 @@ class Translator:
         self.glossary = glossary or Glossary()
         self.timeout = timeout
         self.target_name = language_name(settings.target_language)
+        flavor = (settings.endpoint_flavor or "auto").lower()
+        if flavor == "auto":
+            flavor = "llamacpp" if _is_local_endpoint(endpoint) else "openai"
+        self.flavor = flavor
+
+    def _headers(self) -> dict:
+        headers = {"Content-Type": "application/json"}
+        if self.s.api_key:
+            headers["Authorization"] = f"Bearer {self.s.api_key}"
+        return headers
+
+    def _build_body(self, prompt: str, text_len: int, seed: int) -> dict:
+        # max_tokens proporzionale: con EOS sano il modello si ferma da solo;
+        # questo tetto evita comunque code infinite su GGUF non patchati.
+        max_tokens = int(min(self.s.max_output_tokens, text_len * 0.75 + 96))
+        body: dict = {
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": self.s.temperature,
+            "top_p": self.s.top_p,
+            "max_tokens": max_tokens,
+            "seed": seed,
+            "stop": ["\n\n\n"],
+        }
+        if self.flavor == "llamacpp":
+            body["top_k"] = self.s.top_k
+            body["repeat_penalty"] = self.s.repeat_penalty
+        if self.s.model_name:
+            body["model"] = self.s.model_name
+        return body
 
     # -- prompt ufficiali Tencent -------------------------------------------------
     def _prompt(self, text: str, delimiters: bool, use_glossary: bool = True) -> str:
@@ -170,23 +219,11 @@ class Translator:
         )
 
     def _request(self, prompt: str, text_len: int, seed: int) -> str:
-        # max_tokens proporzionale: con EOS sano il modello si ferma da solo;
-        # questo tetto evita comunque code infinite su GGUF non patchati.
-        max_tokens = int(min(self.s.max_output_tokens, text_len * 0.75 + 96))
-        body = {
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": self.s.temperature,
-            "top_p": self.s.top_p,
-            "top_k": self.s.top_k,
-            "repeat_penalty": self.s.repeat_penalty,
-            "max_tokens": max_tokens,
-            "seed": seed,
-            "stop": ["\n\n\n"],
-        }
+        body = self._build_body(prompt, text_len, seed)
         req = urllib.request.Request(
             self.url,
             json.dumps(body).encode("utf-8"),
-            {"Content-Type": "application/json"},
+            self._headers(),
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -233,7 +270,10 @@ class Translator:
 
     def ping(self) -> bool:
         try:
-            with urllib.request.urlopen(self.endpoint + "/models", timeout=5) as resp:
+            req = urllib.request.Request(
+                self.endpoint + "/models", headers=self._headers()
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status == 200
         except Exception:
             return False

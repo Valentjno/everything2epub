@@ -266,7 +266,10 @@ PDF is a layout format: going through it loses the navigable TOC, true internal 
 Measured on a 6 GB GPU: ~100 tok/s vs ~2 tok/s, with comparable quality on test passages (both follow glossaries and preserve delimiters). The 7B remains available via `model_path` in the config.
 
 **Can I use a different OpenAI-compatible endpoint?**
-Yes — set `endpoint` in the TOML or `--endpoint`. The server must serve a translation model you trust; EOS-patched GGUFs are recommended (see the setup warning above).
+Yes — any server exposing OpenAI-style `POST /v1/chat/completions` works: set `endpoint` in the TOML or `--endpoint`. Local servers (llama.cpp, LM Studio, Ollama, vLLM) need no key; remote/cloud endpoints work too (`E2E_API_KEY` env var for the key — never commit it — plus `--model-name` if the server requires the `model` field). The client auto-detects the flavor: local endpoints get llama.cpp sampling parameters (`top_k`, `repeat_penalty`), remote ones get the plain OpenAI parameter set (override with `--endpoint-flavor`). The server should serve a translation-capable model you trust; for local GGUFs, EOS-patched files are recommended (see the setup warning above).
+
+**Can I use my coding agent's model (Claude/GPT via OpenCode/Codex) for the translation?**
+Not directly — and you don't need to. Agent providers are not exposed as a generic chat-completions endpoint you can point this CLI at (the agent orchestrates *this tool*; it isn't a translation server). Translation deliberately uses a small dedicated MT model (Hy-MT3) locally: it's fast (~100 tok/s on a 6 GB GPU), free, private, and tuned for exactly this prompt/delimiter protocol. If you prefer a cloud model for translation, use any OpenAI-compatible cloud endpoint as described above — the agent will simply run the CLI against it.
 
 **Where are my books/models? Are they in git?**
 No. Inputs, outputs, and weights live outside the repo (`*.pdf`, `*.epub`, `*.gguf` are git-ignored). The repository contains code and documentation only.

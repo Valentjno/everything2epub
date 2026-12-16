@@ -15,6 +15,10 @@ source_language = "auto"
 # Una delle due modalita' (in ordine di precedenza):
 # 1) endpoint di un llama-server gia' in esecuzione
 # endpoint = "http://127.0.0.1:8091/v1"
+# Endpoint remoti OpenAI-compatibili (cloud): flavor auto -> openai
+# (niente top_k/repeat_penalty); chiave via env E2E_API_KEY, mai nel TOML.
+# endpoint_flavor = "auto"     # auto | llamacpp | openai
+# model_name = "nome-modello"  # se il server richiede il campo "model"
 # 2) percorso del GGUF: il tool avvia e ferma da solo llama-server
 model_path = "/home/valentino/llm/models/Hy-MT3-1.8B.Q6_K.eosfix.gguf"
 # llama_server = "/home/valentino/llm/bin/llama-b11928/llama-server"
