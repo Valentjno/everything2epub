@@ -41,8 +41,17 @@ class Settings:
     ebook_convert: str = "ebook-convert"
     epubcheck_jar: str = ""
     java: str = "java"
-    pdf_engine: str = "calibre"  # calibre | docling
+    pdf_engine: str = "calibre"  # calibre | docling | ocr
     docling_python: str = ""
+    # OCR (PaddleOCR-VL via llama.cpp --mmproj)
+    ocr_model_path: str = ""
+    ocr_mmproj_path: str = ""
+    ocr_endpoint: str = ""
+    ocr_port: int = 8118
+    ocr_parallel: int = 2
+    ocr_context_per_slot: int = 8192
+    ocr_dpi: int = 200
+    ocr_max_pages: int = 0  # 0 = tutte le pagine
     # qa
     run_epubcheck: bool = True
     strict: bool = False
@@ -67,6 +76,13 @@ class Settings:
             "JAVA": "java",
             "PDF_ENGINE": "pdf_engine",
             "DOCLING_PYTHON": "docling_python",
+            "OCR_MODEL_PATH": "ocr_model_path",
+            "OCR_MMPROJ_PATH": "ocr_mmproj_path",
+            "OCR_ENDPOINT": "ocr_endpoint",
+            "OCR_PORT": "ocr_port",
+            "OCR_PARALLEL": "ocr_parallel",
+            "OCR_DPI": "ocr_dpi",
+            "OCR_MAX_PAGES": "ocr_max_pages",
         }
         for env_key, attr in mapping.items():
             val = os.environ.get(ENV_PREFIX + env_key)
@@ -126,6 +142,14 @@ _SECTION_MAP = {
         "java": "java",
         "pdf_engine": "pdf_engine",
         "docling_python": "docling_python",
+        "ocr_model_path": "ocr_model_path",
+        "ocr_mmproj_path": "ocr_mmproj_path",
+        "ocr_endpoint": "ocr_endpoint",
+        "ocr_port": "ocr_port",
+        "ocr_parallel": "ocr_parallel",
+        "ocr_context_per_slot": "ocr_context_per_slot",
+        "ocr_dpi": "ocr_dpi",
+        "ocr_max_pages": "ocr_max_pages",
     },
     "qa": {"run_epubcheck": "run_epubcheck", "strict": "strict"},
 }

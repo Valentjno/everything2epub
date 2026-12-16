@@ -16,6 +16,7 @@ See [LICENSE](LICENSE).
 | Component | Copyright / holder | License (SPDX) | How it is used |
 |---|---|---|---|
 | [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) translation models (Tencent) | Tencent / Tencent Hunyuan | Apache-2.0 | GGUF weights downloaded by the user at setup time; never committed. `scripts/patch_eos.py` only corrects the `eos_token_id` metadata value. |
+| [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) (PaddlePaddle) | PaddlePaddle / Baidu | Apache-2.0 | GGUF + mmproj weights downloaded by the user at setup time; never committed. OCR engine for scanned PDFs. |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | © 2023–2026 The ggml authors | MIT | External inference server (`llama-server` binary), started/stopped by the CLI. |
 | [Pandoc](https://pandoc.org) | John MacFarlane and contributors | GPL-2.0-or-later | External CLI for DOCX/MD/HTML/TXT → EPUB normalization. |
 | [Calibre](https://calibre-ebook.com) | Kovid Goyal and contributors | GPL-3.0 | External CLI (`ebook-convert`) for PDF/MOBI/AZW3/ODT → EPUB normalization. |

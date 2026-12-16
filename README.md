@@ -47,6 +47,7 @@ flowchart TD
         PA["Pandoc<br/>DOCX · MD · HTML · TXT"]
         CA["Calibre ebook-convert<br/>PDF (default) · MOBI/AZW3/ODT…"]
         DO["Docling → HTML → Pandoc<br/>PDF (optional engine)"]
+        OC["PaddleOCR-VL (llama.cpp --mmproj)<br/>PDF scanned/image-only → Markdown (optional)"]
         FIX["Fix-ups: explicit lang metadata,<br/>empty nav spans removed"]
     end
     MID["Intermediate EPUB<br/>(source language, graphics & links intact)"]
@@ -67,8 +68,8 @@ flowchart TD
     end
     REP["Report: *.qa.md + *.qa.json"]
 
-    IN --> EP & PA & CA & DO
-    EP & PA & CA & DO --> FIX --> MID
+    IN --> EP & PA & CA & DO & OC
+    EP & PA & CA & DO & OC --> FIX --> MID
     MID --> SEL --> LIN --> MT --> VAL --> RB --> OUT
     MID -.compare.-> Q
     OUT --> Q --> REP
@@ -98,7 +99,8 @@ flowchart TD
 
 ## Features
 
-- **Everything in, EPUB out** — PDF, EPUB, DOCX, Markdown, HTML, TXT via Pandoc/Calibre/Docling; MOBI/AZW3/ODT and more via Calibre. EPUB input is copied 1:1.
+- **Everything in, EPUB out** — PDF, EPUB, DOCX, Markdown, HTML, TXT via Pandoc/Calibre/Docling; MOBI/AZW3/ODT and more via Calibre. EPUB input is copied 1:1. **Cover preserved**: the real cover comes from the source EPUB, or from page 1 of the PDF (never a generated placeholder).
+- **Scanned PDFs via local OCR** — optional `ocr` engine: pages rendered to images and read by [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) served from llama.cpp (conceptually inspired by pdf2epub-ai's layout stages, implemented from scratch), running headers stripped, illustration pages kept as images.
 - **Local translation, your target language** — Hy-MT3 (102 languages) via llama.cpp; `--to it|en|fr|de|…`, `--from-lang` optional.
 - **Markup-safe translation** — links, footnotes, emphasis, and images are structurally preserved; only text nodes change.
 - **Domain glossary** — `termine = traduzione` per line; terms are injected only into blocks that actually contain them.
@@ -152,8 +154,9 @@ everything2epub book.it.epub --check-only
 everything2epub book.pdf --max-chapters 2
 everything2epub book.pdf --max-blocks 50
 
-# Alternative PDF engine / existing model server / strict QA for scripting
+# Alternative PDF engines: text PDF via Docling, scanned PDF via local OCR
 everything2epub book.pdf --pdf-engine docling
+everything2epub scanned-book.pdf --pdf-engine ocr --ocr-max-pages 12   # trial on 12 pages
 everything2epub book.pdf --endpoint http://127.0.0.1:8091/v1
 everything2epub book.pdf --strict        # exit code 2 if QA finds errors
 ```
@@ -181,9 +184,10 @@ Measured on the development machine (RTX 3060 Laptop 6 GB, 12 GB RAM free):
 | Hy-MT3-7B Q4_K_M (community) | ~1.5–3.7 tok/s, 5.9 GB VRAM — kept as an option, not the default |
 | Calibre PDF → EPUB (Brook) | seconds; preserves original embedded images |
 | Docling PDF → HTML (Brook) | 434 s; fewer paragraph splits, images re-rendered, italics mostly lost |
+| PaddleOCR-VL OCR (scanned book, 54 pp @200 dpi) | ~4–8 s/page, ~4 GB VRAM; near-perfect text on the 1833 test scan |
 
 > [!WARNING]
-> Scanned/image-only PDFs are not supported by default (no OCR in the default path). For those, use Docling with OCR enabled or a vision-capable converter such as [pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) — studied for this project, not used (its PolyForm Noncommercial license forbids commercial reuse).
+> Scanned/image-only PDFs need the optional OCR engine (`--pdf-engine ocr`, PaddleOCR-VL weights + `poppler-utils`). Inline figure crops are not yet extracted (full illustration pages are kept as images); for complex layouts consider a dedicated vision converter such as [pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) — studied for this project, not used (its PolyForm Noncommercial license forbids commercial reuse).
 
 ## Credits
 
@@ -194,6 +198,7 @@ This project is a thin orchestration layer: the heavy lifting is done by mature 
 | Component | Role | License | Repository |
 |---|---|---|---|
 | [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Tencent) | translation model (GGUF Q6_K) | Apache-2.0 | [huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) (PaddlePaddle) | OCR page reading for scanned PDFs (GGUF + mmproj) | Apache-2.0 | [huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | model inference server | MIT | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) |
 | [Pandoc](https://pandoc.org) | DOCX/MD/HTML/TXT → EPUB | GPL-2.0-or-later | [jgm/pandoc](https://github.com/jgm/pandoc) |
 | [Calibre](https://calibre-ebook.com) | PDF / MOBI / AZW3 / ODT → EPUB | GPL-3.0 | [kovidgoyal/calibre](https://github.com/kovidgoyal/calibre) |

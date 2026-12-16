@@ -65,7 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, help="richieste parallele")
     p.add_argument("--parallel", type=int, help="slot del server (solo se lo avviamo noi)")
     p.add_argument("--glossary", help="file glossario 'termine = traduzione'")
-    p.add_argument("--pdf-engine", choices=["calibre", "docling"], help="motore PDF")
+    p.add_argument("--pdf-engine", choices=["calibre", "docling", "ocr"], help="motore PDF (ocr per scansioni)")
+    p.add_argument("--ocr-model-path", help="GGUF PaddleOCR-VL (con --ocr-mmproj-path)")
+    p.add_argument("--ocr-mmproj-path", help="mmproj PaddleOCR-VL")
+    p.add_argument("--ocr-endpoint", help="endpoint llama.cpp OCR gia' attivo")
+    p.add_argument("--ocr-max-pages", type=int, default=0, help="solo prime N pagine (test OCR)")
     p.add_argument("--no-translate", action="store_true", help="solo conversione in EPUB")
     p.add_argument("--check-only", action="store_true", help="solo QA su un EPUB esistente")
     p.add_argument("--max-chapters", type=int, default=0, help="solo per test: primi N capitoli")
@@ -101,6 +105,14 @@ def main(argv: list[str] | None = None) -> int:
         settings.glossary = args.glossary
     if args.pdf_engine:
         settings.pdf_engine = args.pdf_engine
+    if args.ocr_model_path:
+        settings.ocr_model_path = args.ocr_model_path
+    if args.ocr_mmproj_path:
+        settings.ocr_mmproj_path = args.ocr_mmproj_path
+    if args.ocr_endpoint:
+        settings.ocr_endpoint = args.ocr_endpoint
+    if args.ocr_max_pages:
+        settings.ocr_max_pages = args.ocr_max_pages
     if args.strict:
         settings.strict = True
     if settings.model_path:

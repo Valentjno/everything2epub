@@ -31,6 +31,15 @@ if [ ! -f "$MODELS_DIR/Hy-MT3-1.8B.Q6_K.eosfix.gguf" ]; then
   .venv/bin/python scripts/patch_eos.py "$MODELS_DIR/Hy-MT3-1.8B.Q6_K.gguf"
 fi
 
+if [ -z "${SKIP_OCR_MODEL:-}" ] && [ ! -f "$MODELS_DIR/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf" ]; then
+  echo "[setup] scarico PaddleOCR-VL-1.8 GGUF ufficiale (motore OCR, ~1.8 GB) ..."
+  mkdir -p "$MODELS_DIR/paddleocr-vl-1.8"
+  curl -L --fail -o "$MODELS_DIR/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf" \
+    "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/resolve/main/PaddleOCR-VL-1.8-GGUF.gguf"
+  curl -L --fail -o "$MODELS_DIR/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf" \
+    "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/resolve/main/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
+fi
+
 echo "[setup] controllo tool esterni:"
 for t in pandoc ebook-convert epubcheck java; do
   if command -v "$t" >/dev/null 2>&1; then echo "  OK   $t"; else echo "  MISS $t (vedi README, sezione Tool)"; fi

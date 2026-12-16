@@ -156,10 +156,52 @@ attuali (i marker semantici corti, es. `<i>objective</i>`, si traducono bene).
 
 Exit code 2 con `--strict` se ci sono errori (utile in scripting/agenti).
 
+## Copertina: deve restare quella originale (verificato, con bugfix)
+
+- **EPUB in input**: la cover è copiata 1:1 (hash verificato: Swain identico).
+- **PDF**: Calibre, senza metadato cover, **generava una copertina decorativa
+  dal nome file** (misurato su Brook: template con la parola "brook", diverso
+  a ogni run) ignorando l'immagine di pagina 1 — che nel PDF è la copertina
+  vera del libro. Fix: `apply_pdf_cover` in `normalize.py` estrae l'immagine
+  embedded più grande di pagina 1 via `pdfimages -j` (byte originali, niente
+  ri-render) e sostituisce l'entry cover dell'intermedio; se l'intermedio non
+  ha cover (Pandoc/OCR), la **aggiunge** (immagine + `cover.xhtml` in spine +
+  manifest `cover-image` + guide). Fallback senza JPEG embedded: render di
+  pagina 1 con `pdftoppm`. La traduzione non tocca mai la cover (QA hash).
+
+## Motore OCR per PDF scansionati (`pdf_engine = "ocr"`)
+
+Per i PDF solo-immagine (nessun text layer utile) la pipeline aggiunge un
+quarto motore, ispirato concettualmente agli stage di pdf2epub-ai (layout →
+ordine di lettura → rimozione intestazioni correnti → figure) ma
+**implementato da zero**: la licenza PolyForm Noncommercial di quel progetto
+vieterebbe di riusarne il codice.
+
+1. **Render**: ogni pagina → PNG a 200 dpi con `pdftoppm` (poppler-utils).
+2. **Lettura pagina**: [PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF)
+   (GGUF ufficiale + `--mmproj`) servito da llama-server come Hy-MT3, prompt
+   ufficiale `OCR:`, temperatura 0 → Markdown strutturato della pagina
+   (titoli, paragrafi, dialoghi, tabelle). 1,8 GB di pesi, ~4 GB VRAM.
+3. **Pulizia**: rimozione di intestazioni correnti ripetute su ≥50% delle
+   pagine e numeri di pagina isolati; pagine quasi senza testo conservate
+   come immagini intere nell'EPUB.
+4. **Assemblaggio**: un unico Markdown → Pandoc → EPUB intermedio, poi la
+   pipeline standard (traduzione + QA) senza modifiche.
+
+Collaudo (2026-12-16): *The Golden Farmer* (1833, scansione Internet Archive
+a 300 dpi, 54 pagine, layer OCR nascosto illeggibile) → OCR completo in
+~4 min (2 slot paralleli), testo quasi perfetto, EPUBCheck OK dopo
+traduzione campione in italiano. Velocità ~4–8 s/pagina a 200 dpi.
+
+Limite v1: le figure *inline* referenziate come placeholder dal modello
+vengono rimosse (non ritagliate); le pagine-illustrazione intere sono
+conservate. Il ritaglio per regione (come lo stage `figures` di
+pdf2epub-ai) è il passo successivo naturale.
+
 ## Limiti noti
 
-- PDF *scansionati* (solo immagine): nessun OCR nel percorso di default.
-  Per quelli serve Docling con OCR o pdf2epub-ai.
+- PDF *scansionati* (solo immagine): usare `pdf_engine = "ocr"` (sezione
+  sopra); richiede il download dei pesi PaddleOCR-VL e poppler-utils.
 - Blocchi "fusi" da Calibre su PDF complessi: la traduzione resta corretta
   ma qualche paragrafo può arrivare spezzato a metà frase (vedi sopra).
 - Hy-MT3 è un traduttore, non un revisore: i termini di dominio vanno dati

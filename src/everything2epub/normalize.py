@@ -122,6 +122,154 @@ def fix_nav_empty_spans(epub_path: Path, log=print) -> None:
     tmp.replace(epub_path)
 
 
+def _pdf_cover_image(pdf_path: Path, workdir: Path) -> Path | None:
+    """Immagine di copertina reale del PDF: la piu' grande immagine embedded
+    in pagina 1 (byte originali, via pdfimages -j), fallback: render di
+    pagina 1 via pdftoppm. None se poppler-utils non e' disponibile."""
+    pdfimages = shutil.which("pdfimages")
+    if pdfimages:
+        outdir = workdir / "cover_extract"
+        outdir.mkdir(parents=True, exist_ok=True)
+        prefix = outdir / "img"
+        proc = subprocess.run(
+            [pdfimages, "-j", "-f", "1", "-l", "1", str(pdf_path), str(prefix)],
+            capture_output=True, text=True,
+        )
+        if proc.returncode == 0:
+            jpgs = [p for p in outdir.glob("img-*") if p.suffix.lower() in (".jpg", ".jpeg")]
+            if jpgs:
+                return max(jpgs, key=lambda p: p.stat().st_size)
+    pdftoppm = shutil.which("pdftoppm")
+    if pdftoppm:
+        outdir = workdir / "cover_extract"
+        outdir.mkdir(parents=True, exist_ok=True)
+        prefix = outdir / "page1"
+        proc = subprocess.run(
+            [pdftoppm, "-jpeg", "-r", "150", "-f", "1", "-l", "1", "-singlefile",
+             str(pdf_path), str(prefix)],
+            capture_output=True, text=True,
+        )
+        if proc.returncode == 0 and Path(str(prefix) + ".jpg").is_file():
+            return Path(str(prefix) + ".jpg")
+    return None
+
+
+def apply_pdf_cover(epub_path: Path, cover_img: Path, log=print) -> bool:
+    """Sostituisce la cover generica di Calibre con l'immagine reale.
+
+    Calibre, convertendo un PDF senza metadato cover, genera una copertina
+    decorativa dal nome file (misurato su Brook: template con la parola
+    'brook', diverso a ogni run) invece di usare l'immagine di pagina 1,
+    che nel PDF e' la copertina vera del libro. Qui rimpiazziamo i byte
+    dell'entry cover esistente, senza toccare il resto."""
+    from .epubdoc import EpubBook
+
+    try:
+        book = EpubBook(epub_path)
+    except Exception:
+        return False
+    entry = None
+    for item in book.manifest.values():
+        if "cover-image" in item.get("properties", ""):
+            entry = book.resolve(item["href"])
+            break
+    if entry is None or entry not in book.by_name:
+        for name in book.by_name:
+            if Path(name).name.lower() in ("cover_image.jpg", "cover.jpg", "cover.png", "cover.jpeg"):
+                entry = name
+                break
+    if entry is None or entry not in book.by_name:
+        return _add_cover_image(book, epub_path, cover_img, log)
+    if Path(entry).suffix.lower() == ".png" and cover_img.suffix.lower() in (".jpg", ".jpeg"):
+        log("[normalize] cover: formato non compatibile (png vs jpg), lascio invariato")
+        return False
+    data = cover_img.read_bytes()
+    if data == book.by_name[entry]:
+        return True
+    tmp = epub_path.with_suffix(".tmp.epub")
+    with zipfile.ZipFile(tmp, "w") as zout:
+        for info, orig in book.entries:
+            payload = data if info.filename == entry else orig
+            zi = zipfile.ZipInfo(info.filename)
+            zi.compress_type = zipfile.ZIP_STORED if info.filename == "mimetype" else zipfile.ZIP_DEFLATED
+            zi.external_attr = info.external_attr
+            zout.writestr(zi, payload)
+    tmp.replace(epub_path)
+    log(f"[normalize] cover: copertina reale da pagina 1 del PDF ({cover_img.name}, {len(data)//1024} KB) al posto di quella generica")
+    return True
+
+
+def _add_cover_image(book, epub_path: Path, cover_img: Path, log=print) -> bool:
+    """Aggiunge una cover (entry + documento cover + manifest/spine/guide)
+    quando l'EPUB intermedio non ne ha una (es. Pandoc da Markdown/OCR)."""
+    if cover_img.suffix.lower() not in (".jpg", ".jpeg"):
+        log("[normalize] cover: nessuna entry cover e formato non JPEG, lascio invariato")
+        return False
+    from lxml import etree
+
+    from .epubdoc import OPF_NS, _serialize
+
+    prefix = (book.opf_dir + "/") if book.opf_dir else ""
+    img_entry = prefix + "cover.jpg"
+    doc_entry = prefix + "cover.xhtml"
+    if img_entry in book.by_name or doc_entry in book.by_name:
+        log("[normalize] cover: nome entry gia' occupato, lascio invariato")
+        return False
+    root = book.opf_tree_root
+    used_ids = {item.get("id") for item in root.iter(f"{{{OPF_NS}}}item")}
+    cover_id = "cover-image" if "cover-image" not in used_ids else "cover-img-1"
+    doc_id = "cover-doc" if "cover-doc" not in used_ids else "cover-doc-1"
+    manifest = root.find(f"{{{OPF_NS}}}manifest")
+    spine = root.find(f"{{{OPF_NS}}}spine")
+    if manifest is None or spine is None:
+        return False
+    # item immagine con properties="cover-image" (fuori spine)
+    item = etree.SubElement(manifest, f"{{{OPF_NS}}}item")
+    item.set("id", cover_id)
+    item.set("href", "cover.jpg")
+    item.set("media-type", "image/jpeg")
+    item.set("properties", "cover-image")
+    # item documento cover.xhtml, primo in spine
+    doc_item = etree.SubElement(manifest, f"{{{OPF_NS}}}item")
+    doc_item.set("id", doc_id)
+    doc_item.set("href", "cover.xhtml")
+    doc_item.set("media-type", "application/xhtml+xml")
+    ref = etree.Element(f"{{{OPF_NS}}}itemref")
+    ref.set("idref", doc_id)
+    spine.insert(0, ref)
+    guide = root.find(f"{{{OPF_NS}}}guide")
+    if guide is None:
+        guide = etree.SubElement(root, f"{{{OPF_NS}}}guide")
+    reference = etree.SubElement(guide, f"{{{OPF_NS}}}reference")
+    reference.set("type", "cover")
+    reference.set("title", "Cover")
+    reference.set("href", "cover.xhtml")
+    cover_xhtml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Cover</title>'
+        '<style>img { max-width: 100%; }</style></head>'
+        '<body><img src="cover.jpg" alt="Cover"/></body></html>'
+    ).encode("utf-8")
+    modified = {
+        img_entry: cover_img.read_bytes(),
+        doc_entry: cover_xhtml,
+        book.opf_path: _serialize(root, None),
+    }
+    tmp = epub_path.with_suffix(".tmp.epub")
+    with zipfile.ZipFile(tmp, "w") as zout:
+        for info, orig in book.entries:
+            payload = modified.pop(info.filename, orig)
+            zi = zipfile.ZipInfo(info.filename)
+            zi.compress_type = zipfile.ZIP_STORED if info.filename == "mimetype" else zipfile.ZIP_DEFLATED
+            zi.external_attr = info.external_attr
+            zout.writestr(zi, payload)
+        for name, payload in modified.items():
+            zout.writestr(name, payload)
+    tmp.replace(epub_path)
+    log(f"[normalize] cover: aggiunta copertina reale da pagina 1 del PDF ({cover_img.name}, {len(cover_img.read_bytes())//1024} KB)")
+    return True
+
+
 def detect_format(path: Path) -> str:
     ext = path.suffix.lower()
     if ext == ".epub":
@@ -206,6 +354,10 @@ def _normalize_to_epub_impl(
         engine = (settings.pdf_engine or "calibre").lower()
         if engine == "docling":
             _docling_convert(src, out_epub, settings, workdir, log=log)
+        elif engine == "ocr":
+            from .ocr import ocr_pdf_to_epub
+
+            ocr_pdf_to_epub(src, out_epub, settings, workdir, log=log)
         else:
             _calibre_convert(src, out_epub, settings, log=log)
         return out_epub
@@ -241,6 +393,10 @@ def normalize_to_epub(
 ) -> Path:
     result = _normalize_to_epub_impl(src, out_epub, settings, workdir, log=log)
     fix_nav_empty_spans(Path(result), log=log)
+    if Path(src).suffix.lower() == ".pdf":
+        cover = _pdf_cover_image(Path(src), Path(workdir))
+        if cover is not None:
+            apply_pdf_cover(Path(result), cover, log=log)
     return result
 
 

@@ -134,6 +134,25 @@ def test_translate_epub_end_to_end(tmp_path):
     assert 'xml:lang="C"' not in opf
 
 
+def test_add_cover_when_missing(tmp_path):
+    """EPUB senza cover (es. da Pandoc/OCR): apply_pdf_cover la aggiunge
+    con manifest+spine+guide coerenti."""
+    from everything2epub.normalize import apply_pdf_cover
+
+    src = tmp_path / "in.epub"
+    build_epub(src)  # nessun item cover-image
+    jpg = tmp_path / "page1.jpg"
+    jpg.write_bytes(b"\xff\xd8\xff\xe0" + b"fake-jpeg-cover" + b"\xff\xd9")
+    assert apply_pdf_cover(src, jpg, log=lambda *a: None) is True
+    book = EpubBook(src)
+    assert book.by_name["OEBPS/cover.jpg"] == jpg.read_bytes()
+    opf = book.by_name[book.opf_path].decode()
+    assert 'properties="cover-image"' in opf
+    assert any(n.endswith("cover.xhtml") for n in book.by_name)
+    # il documento cover e' in spine come prima voce
+    assert book.spine_docs()[0].endswith("cover.xhtml")
+
+
 def test_fix_nav_empty_spans(tmp_path):
     """Span vuoti nella nav (artefatto Pandoc da DOCX): rimossi, testo e id salvi."""
     from everything2epub.normalize import fix_nav_empty_spans

@@ -40,9 +40,16 @@ max_attempts = 3
 # epubcheck_jar = "/path/epubcheck.jar" # oppure epubcheck in PATH
 # java = "java"
 # Motore PDF: "calibre" (fedelta' immagini originali) | "docling" (struttura migliore)
+#               | "ocr" (PDF scansionati: PaddleOCR-VL locale, vedi sotto)
 pdf_engine = "calibre"
 # Interprete con docling installato (richiesto solo con pdf_engine=docling)
 # docling_python = "/path/venv/bin/python"
+# OCR: GGUF PaddleOCR-VL + mmproj (setup.sh li scarica in ~/llm/models/paddleocr-vl-1.8)
+# ocr_model_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
+# ocr_mmproj_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
+# ocr_endpoint = ""          # oppure un llama-server --mmproj gia' attivo
+# ocr_dpi = 200              # risoluzione render pagine (pdftoppm)
+# ocr_max_pages = 0          # 0 = tutte; utile per test rapidi
 
 [qa]
 run_epubcheck = true

@@ -5,7 +5,33 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
 
 ## [Unreleased]
 
+### Added
+- **OCR engine for scanned PDFs** (`pdf_engine = "ocr"`): pages rendered with
+  `pdftoppm`, read by PaddleOCR-VL-1.8 (official GGUF + `--mmproj` via llama.cpp,
+  prompt `OCR:`, temp 0) into per-page Markdown; running headers/page numbers
+  stripped; illustration-only pages kept as full-page images; assembled via Pandoc
+  into the usual intermediate EPUB (translation + QA unchanged downstream).
+  Conceptually inspired by pdf2epub-ai's stage design (layout → order → running
+  headers → figures) but implemented from scratch — its PolyForm Noncommercial
+  license forbids reusing its code. Verified on *The Golden Farmer* (1833 scan,
+  Internet Archive, 54 pp @300 dpi): ~4 min OCR, near-perfect text, EPUBCheck OK
+  after translated sample. Config: `ocr_model_path`, `ocr_mmproj_path`,
+  `ocr_endpoint`, `ocr_dpi`, `ocr_max_pages`; `setup.sh` downloads the weights.
+- **Real-cover preservation for PDFs**: page-1 embedded image (byte-original via
+  `pdfimages -j`, fallback `pdftoppm` render) becomes the EPUB cover.
+
 ### Fixed
+- **Calibre generic cover**: converting a PDF without cover metadata made Calibre
+  generate a decorative cover from the *filename* (measured on Brook: a template
+  showing the word "brook", different on every run) instead of the book's real
+  cover, which is page 1 of the PDF. Now replaced after normalization
+  (`apply_pdf_cover`); when the intermediate has no cover at all (Pandoc/OCR path)
+  one is added properly (image item + `cover.xhtml` in spine + guide reference).
+  EPUB inputs were already byte-identical (verified by SHA-256).
+- **OCR illustration page path**: page-image references in the assembled Markdown
+  missed the `pages/` prefix, so Pandoc silently dropped them.
+- **PDF title truncation**: IA titles were cut mid-word at 200 chars; now cut at a
+  word boundary at 300 chars.
 - **Segment fallback could translate fragments without context** (residual, documented):
   a short semantic fragment (e.g. `<em>can</em>`) translated by the segment fallback
   lacks its verbal context. Mitigation planned: translate the flattened sentence and
