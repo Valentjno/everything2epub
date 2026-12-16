@@ -122,6 +122,22 @@ def _is_transparent_span(elem) -> bool:
 
 
 def linearize(block) -> tuple[str, Templates]:
+    """Linearizza un blocco sostituendo il markup inline con delimitatori.
+
+    Parameters
+    ----------
+    block : lxml.etree._Element
+        Elemento blocco (foglia) del documento XHTML.
+
+    Returns
+    -------
+    text : str
+        Testo del blocco con `⟦n⟧…⟦/n⟧` al posto degli elementi inline
+        semantici; gli span presentazionali restano sfondati nel testo.
+    tpl : Templates
+        Cloni degli elementi protetti (per id), i void, e gli span
+        trasparenti con i loro intervalli di parole sorgente.
+    """
     tpl = Templates()
     parts: list[str] = []
     counter = [0]
@@ -223,8 +239,27 @@ def _apply_transparents(holder, tpl: Templates, src_words: int, dst_words: int) 
             _wrap_words(holder, t["element"], ta, tb)
 
 
-def build_from_marked(block, marked: str, tpl: Templates):
-    """Ricostruisce i figli del blocco dal testo marcato tradotto."""
+def build_from_marked(block, marked: str, tpl: Templates) -> None:
+    """Ricostruisce i figli di `block` dal testo marcato tradotto.
+
+    I delimitatori vengono riconvertiti negli elementi originali clonati
+    (attributi inclusi); gli span trasparenti vengono reinseriti per mappa
+    proporzionale sulle parole. Modifica `block` in place.
+
+    Parameters
+    ----------
+    block : lxml.etree._Element
+        Blocco originale (ancora intatto).
+    marked : str
+        Testo tradotto con delimitatori `⟦n⟧…⟦/n⟧` bilanciati.
+    tpl : Templates
+        Risultato di :func:`linearize` sullo stesso blocco.
+
+    Raises
+    ------
+    ValueError
+        Se i delimitatori sono sconosciuti, fuori posto o non bilanciati.
+    """
     holder = _clone_shell(block)
     stack: list = [holder]
     stack_ids: list[int] = [0]
@@ -473,6 +508,19 @@ _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 def normalize_caps_for_mt(text: str) -> str:
     """Minuscolizza le parole TUTTE MAIUSCOLE (>=3 lettere) prima della traduzione.
 
+    Parameters
+    ----------
+    text : str
+        Testo sorgente (eventualmente marcato; i delimitatori sono intatti
+        perche' non contengono lettere).
+
+    Returns
+    -------
+    str
+        Testo con le parole in maiuscolo tipografico minuscolizzate; il
+        numero di parole non cambia, quindi mappa e validazioni restano
+        valide. Acronimi in `_KEEP_CAPS` invariati.
+
     Nel Brook stampato l'enfasi tipografica e' in maiuscolo ("I CAN take…"):
     Hy-MT3 con "CAN" maiuscolo ha output instabile ("POTONO", "POTOREI",
     "POTOSO" al posto di "posso/pre­ndere"), con "can" e' stabile.
@@ -513,7 +561,38 @@ def translate_epub(
     workers: int = 1,
     log=print,
 ) -> TranslateStats:
-    """Traduce i blocchi dell'EPUB. `translator` ha .translate(text, delimiters=, attempt=)."""
+    """Traduce i blocchi testuali di un EPUB in place, riscrivendo lo ZIP.
+
+    Solo i documenti XHTML con blocchi tradotti e `dc:language`/`xml:lang`
+    nell'OPF vengono modificati; ogni altro file (immagini, font, CSS)
+    resta byte-identico a `in_path`.
+
+    Parameters
+    ----------
+    in_path : str or Path
+        EPUB intermedio (lingua sorgente).
+    out_path : str or Path
+        EPUB tradotto di destinazione.
+    translator : object
+        Deve esporre ``translate(text, delimiters=False, attempt=0) -> str``
+        (vedi `llm.Translator`); puo' sollevare eccezioni: i blocchi falliti
+        vengono contati e lasciati in lingua originale.
+    target_code : str, default "en"
+        Codice lingua di destinazione scritto nell'OPF.
+    max_chapters : int, default 0
+        Se >0, traduce solo i primi N documenti della spine (test rapidi).
+    max_blocks : int, default 0
+        Se >0, traduce solo i primi N blocchi in ordine di spine.
+    workers : int, default 1
+        Thread paralleli per le richieste al modello (<= slot del server).
+    log : callable, default print
+        Callback di logging con una stringa come argomento.
+
+    Returns
+    -------
+    TranslateStats
+        Conteggi per blocco: totali, tradotti, fallback, invariati, falliti.
+    """
     book = EpubBook(in_path)
     stats = TranslateStats()
     docs = book.spine_docs()

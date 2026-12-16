@@ -93,6 +93,27 @@ def ensure_ocr_server(settings: Settings, log=print) -> ServerHandle:
 
 
 def ocr_image(endpoint: str, image_path: Path, timeout: float = 900.0) -> str:
+    """OCR di una pagina immagine via PaddleOCR-VL (prompt `OCR:`, temp 0).
+
+    Parameters
+    ----------
+    endpoint : str
+        Base endpoint OpenAI-compatible (``.../v1``) del llama-server OCR.
+    image_path : Path
+        PNG della pagina renderizzata.
+    timeout : float, default 900
+        Timeout della richiesta in secondi.
+
+    Returns
+    -------
+    str
+        Markdown strutturato della pagina, ripulito dai token speciali.
+
+    Raises
+    ------
+    OcrError
+        Se il server non risponde o la risposta non e' utilizzabile.
+    """
     data = base64.b64encode(image_path.read_bytes()).decode()
     body = {
         "model": "paddleocr-vl",

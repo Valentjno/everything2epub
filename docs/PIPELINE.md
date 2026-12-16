@@ -143,6 +143,27 @@ verbale. Mitigazione futura possibile: tradurre la frase intera "appiattita"
 e riallineare i segmenti per proporzione — non necessaria nei campioni
 attuali (i marker semantici corti, es. `<i>objective</i>`, si traducono bene).
 
+## Rilevamento lingua e skip same-language
+
+Default cambiato: **target = inglese**. Dopo la normalizzazione la CLI
+campiona il testo della spine e rileva la lingua sorgente con un euristico
+a parole-funzione (`langdetect.py`, zero dipendenze: en/it/fr/de/es/pt).
+Regole:
+
+- sorgente == target → **traduzione saltata**, intermedio copiato byte-identico
+  in output, nessun server modello avviato (verificato: Swain en→en);
+  `--force-translate` sovrascrive la regola;
+- `--from-lang` esplicito ha precedenza; se diverge dal rilevato, warning in log;
+- rilevamento impossibile (testo troppo corto/ambiguo/lingua non coperta) →
+  si traduce comunque: il falso negativo costa una traduzione in più, un
+  falso positivo costerebbe una traduzione saltata per errore.
+
+Collaudo cross-lingua (2026-12-16): *Madame Bovary* in francese (EPUB da
+Internet Archive) rilevato `fr` → tradotto in italiano su campione di
+40 blocchi (38 tradotti, 0 fallback), epubcheck con l'unico errore
+preesistente nella fonte EPUB2 (attributo `prefix` non valido, presente
+anche nell'originale — non introdotto dalla pipeline).
+
 ## QA finale (sempre, non opzionale)
 
 `run_qa` confronta intermedio e finale e produce `<nome>.qa.md/.json`:

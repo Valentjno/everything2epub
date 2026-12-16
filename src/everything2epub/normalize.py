@@ -391,6 +391,32 @@ def normalize_to_epub(
     workdir: Path,
     log=print,
 ) -> Path:
+    """Normalizza un documento qualsiasi in un EPUB intermedio.
+
+    Parameters
+    ----------
+    src : str or Path
+        File di input (pdf, epub, docx, md, html, txt, mobi, ...).
+    out_epub : str or Path
+        EPUB intermedio di destinazione (creato, sovrascritto).
+    settings : Settings
+        Configurazione (motore PDF, percorsi dei tool, lingua sorgente).
+    workdir : Path
+        Cartella di lavoro per file temporanei e media estratti.
+    log : callable, default print
+        Callback di logging.
+
+    Returns
+    -------
+    Path
+        `out_epub`, con fix-up applicati: span vuoti nella nav rimossi e,
+        per i PDF, cover reale da pagina 1 al posto di quella generica.
+
+    Raises
+    ------
+    NormalizeError
+        Se il tool necessario manca o fallisce.
+    """
     result = _normalize_to_epub_impl(src, out_epub, settings, workdir, log=log)
     fix_nav_empty_spans(Path(result), log=log)
     if Path(src).suffix.lower() == ".pdf":

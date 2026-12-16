@@ -5,6 +5,18 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
 
 ## [Unreleased]
 
+### Changed
+- **Default target language is now English** (was Italian). The source language
+  is auto-detected from the document (`langdetect.py`: stopword heuristic for
+  en/it/fr/de/es/pt, `None` when evidence is insufficient). If source == target,
+  translation is skipped and the intermediate EPUB is copied untouched — no model
+  server is even started (verified: English book → byte-identical copy;
+  `--force-translate` overrides). An explicit `--from-lang` wins over detection,
+  with a warning when they disagree.
+- README restructured agent-first (copy-paste prompt for OpenCode/Codex/Claude Code
+  with requirement checks + run/verify steps), with a minimum-vs-tested
+  requirements table and a manual no-agent flow.
+
 ### Added
 - **OCR engine for scanned PDFs** (`pdf_engine = "ocr"`): pages rendered with
   `pdftoppm`, read by PaddleOCR-VL-1.8 (official GGUF + `--mmproj` via llama.cpp,

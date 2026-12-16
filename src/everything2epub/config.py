@@ -16,8 +16,9 @@ ENV_PREFIX = "E2E_"
 
 @dataclass
 class Settings:
-    # target / source
-    target_language: str = "it"
+    # target / source (default: traduci in inglese; se il documento e' gia'
+    # in inglese la traduzione viene saltata, vedi langdetect.should_skip_translation)
+    target_language: str = "en"
     source_language: str = "auto"
     # model / server
     endpoint: str = ""  # es. http://127.0.0.1:8091/v1 (se gia' in esecuzione)
@@ -156,7 +157,19 @@ _SECTION_MAP = {
 
 
 def load_settings(config_path: str | Path | None = None) -> Settings:
-    """Default -> TOML (se esiste) -> env. La CLI applica le sue override dopo."""
+    """Costruisce le impostazioni: default -> TOML -> ambiente.
+
+    Parameters
+    ----------
+    config_path : str or Path or None
+        File TOML esplicito; se None si cerca ``./everything2epub.toml``.
+
+    Returns
+    -------
+    Settings
+        Impostazioni unificate; la CLI applica poi le override da argomenti
+        (precedenza: CLI > env `E2E_*` > TOML > default).
+    """
     s = Settings()
     candidates: list[Path] = []
     if config_path:

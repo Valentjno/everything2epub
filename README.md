@@ -11,21 +11,43 @@
 [![Runtime dependency](https://img.shields.io/badge/runtime%20deps-1%20(lxml)-lightgrey?style=flat-square)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey?style=flat-square)](LICENSE)
 
-[Overview](#overview) • [Architecture](#architecture) • [Features](#features) • [Getting started](#getting-started) • [Usage](#usage) • [QA & verification](#qa--verification) • [Credits](#credits)
+[For coding agents](#for-coding-agents--run-this-first) • [Overview](#overview) • [Architecture](#architecture) • [Features](#features) • [Requirements](#requirements) • [Getting started](#getting-started) • [Usage](#usage) • [QA & verification](#qa--verification) • [Credits](#credits)
 
 </div>
 
-Convert PDF, EPUB, DOCX, Markdown, HTML, or TXT into a well-formed EPUB 3 — and optionally translate it into Italian (or any of 102 supported languages) with a local translation model, with **no cloud APIs, no accounts, and no costs**. Every output is verified: EPUBCheck validation, every internal link and anchor resolved, and proof that the images are byte-identical to the source.
+Convert PDF, EPUB, DOCX, Markdown, HTML, or TXT into a well-formed EPUB 3 — and optionally translate it into English (the default) or any of the other 101 languages the model supports, with a local translation model, **no cloud APIs, no accounts, and no costs**. The source language is detected automatically; if the book is already in the target language, translation is skipped. Every output is verified: EPUBCheck validation, every internal link and anchor resolved, and proof that the images are byte-identical to the source.
 
 ```bash
-everything2epub book.pdf                    # → book.it.epub
-everything2epub book.docx --to en           # → book.en.epub
+everything2epub book.pdf                    # → book.en.epub (Italian book: translated; English book: copied as-is)
+everything2epub book.docx --to it           # → book.it.epub
 everything2epub book.epub --no-translate    # clean conversion only
-everything2epub book.it.epub --check-only   # QA only, no conversion
+everything2epub book.en.epub --check-only   # QA only, no conversion
+```
+
+## For coding agents — run this first
+
+This project is **agent-first**: copy the prompt below into OpenCode, Codex, Claude Code, or any coding agent working in this repo, and it will check the environment, run the conversion/translation, and verify the result.
+
+```text
+Use everything2epub (this repo) to convert and translate <BOOK_PATH> into <TARGET_LANG>
+(default: en). Steps:
+1. Check requirements and report anything missing before starting:
+   python3 --version (>=3.11), pandoc, ebook-convert, pdftoppm/pdfimages (poppler-utils),
+   a llama-server binary (PATH or ~/llm/bin/*/llama-server), and the model files
+   (Hy-MT3 *.eosfix.gguf; PaddleOCR-VL gguf+mmproj only for scanned PDFs).
+   If the venv or models are missing, run ./scripts/setup.sh first.
+2. Ensure everything2epub.toml exists (cp config.example.toml everything2epub.toml)
+   and that model_path / ocr paths point at existing files.
+3. Trial first on long books: .venv/bin/everything2epub "<BOOK_PATH>" --to <TARGET_LANG> --max-blocks 50
+   then the full run without --max-blocks. Add --pdf-engine ocr for scanned PDFs.
+4. Verify <output>.qa.md: epubcheck OK, 0 broken links/anchors, images byte-identical.
+   If QA reports errors, investigate and report them — do not claim success.
+5. Report the final .epub path and the QA summary (blocks translated/skipped, links, images).
+Never commit book, PDF, EPUB, or GGUF files to git.
 ```
 
 > [!TIP]
-> Built to be driven by a coding agent (OpenCode, Claude Code, Codex, …): keep one `everything2epub.toml` next to your books and ask the agent to *"convert and translate this book to Italian"* — configuration, model server lifecycle, resume, and QA are handled by the CLI.
+> No coding agent? Skip straight to [Getting started](#getting-started) — the manual flow is the same commands, one at a time.
 
 ## Overview
 
@@ -51,8 +73,9 @@ flowchart TD
         FIX["Fix-ups: explicit lang metadata,<br/>empty nav spans removed"]
     end
     MID["Intermediate EPUB<br/>(source language, graphics & links intact)"]
-    subgraph T["2 · TRANSLATE — epubdoc.py + llm.py + cache.py"]
+    subgraph T["2 · TRANSLATE — epubdoc.py + llm.py + cache.py + langdetect.py"]
         direction TB
+        DET["Detect source language<br/>== target (default en)? → skip, copy as-is"]
         SEL["Select leaf text blocks<br/>p · h1–h6 · li · blockquote · td …"]
         LIN["Linearize: semantic inline markup → ⟦n⟧…⟦/n⟧<br/>presentational spans stay inline (transparent)"]
         MT["Hy-MT3 via llama.cpp (local server)<br/>official Tencent prompts · glossary · cache"]
@@ -70,7 +93,8 @@ flowchart TD
 
     IN --> EP & PA & CA & DO & OC
     EP & PA & CA & DO & OC --> FIX --> MID
-    MID --> SEL --> LIN --> MT --> VAL --> RB --> OUT
+    MID --> DET --> SEL --> LIN --> MT --> VAL --> RB --> OUT
+    DET -. same language .-> OUT
     MID -.compare.-> Q
     OUT --> Q --> REP
 ```
@@ -88,7 +112,9 @@ flowchart TD
 | Module | Responsibility |
 |---|---|
 | `src/everything2epub/cli.py` | CLI, config precedence (CLI > env `E2E_*` > TOML > defaults), orchestration |
-| `src/everything2epub/normalize.py` | Format detection; Pandoc / Calibre / Docling engines; intermediate fix-ups |
+| `src/everything2epub/normalize.py` | Format detection; Pandoc / Calibre / Docling / OCR engines; cover preservation; intermediate fix-ups |
+| `src/everything2epub/ocr.py` | Scanned-PDF engine: page rendering, PaddleOCR-VL server/client, header cleanup, Markdown assembly |
+| `src/everything2epub/langdetect.py` | Source-language detection (stopword heuristic) and same-language skip rule |
 | `src/everything2epub/epubdoc.py` | EPUB/ZIP handling, spine parsing, block selection, linearization & rebuild, transparent spans |
 | `src/everything2epub/llm.py` | Hy-MT3 prompts (official Tencent templates), glossary, output cleanup, llama.cpp server lifecycle |
 | `src/everything2epub/cache.py` | Persistent translation cache (JSONL, append-only) |
@@ -101,7 +127,8 @@ flowchart TD
 
 - **Everything in, EPUB out** — PDF, EPUB, DOCX, Markdown, HTML, TXT via Pandoc/Calibre/Docling; MOBI/AZW3/ODT and more via Calibre. EPUB input is copied 1:1. **Cover preserved**: the real cover comes from the source EPUB, or from page 1 of the PDF (never a generated placeholder).
 - **Scanned PDFs via local OCR** — optional `ocr` engine: pages rendered to images and read by [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) served from llama.cpp (conceptually inspired by pdf2epub-ai's layout stages, implemented from scratch), running headers stripped, illustration pages kept as images.
-- **Local translation, your target language** — Hy-MT3 (102 languages) via llama.cpp; `--to it|en|fr|de|…`, `--from-lang` optional.
+- **Local translation, your target language** — Hy-MT3 (102 languages) via llama.cpp; **default target is English** (`--to it|en|fr|de|…`).
+- **Automatic language detection** — the source language is detected from the book itself (en/it/fr/de/es/pt; `--from-lang` to declare it). If it already matches the target, translation is skipped and the book is copied untouched (`--force-translate` overrides). Verified: English→English copies byte-identically without starting the model; French→Italian translates correctly.
 - **Markup-safe translation** — links, footnotes, emphasis, and images are structurally preserved; only text nodes change.
 - **Domain glossary** — `termine = traduzione` per line; terms are injected only into blocks that actually contain them.
 - **Resumable** — disk cache keyed by content; re-running a command after an interruption costs nothing for finished blocks.
@@ -109,19 +136,33 @@ flowchart TD
 - **Agent-friendly** — single TOML config, sensible defaults, `--strict` exit code for scripting, `--check-only` for validating existing EPUBs.
 - **Minimal footprint** — one runtime dependency (`lxml`); everything else is mature external tools invoked as subprocesses.
 
-## Getting started
+## Requirements
 
-### Prerequisites
+**Minimum** (works, slower) vs **tested** configuration used for all measurements in the docs:
 
-| Requirement | Notes |
+| Requirement | Minimum | Tested |
+|---|---|---|
+| OS | Linux x86_64 | Linux (Ubuntu), x86_64 |
+| Python | 3.11+ | 3.12 |
+| CPU | any 64-bit, 4 cores | 4 threads used by servers |
+| RAM | 8 GB | 12 GB free during full-book runs |
+| GPU | *optional* (CPU inference works, much slower) | NVIDIA RTX 3060 Laptop, **6 GB VRAM** |
+| Disk | ~4 GB (models) + tools | Hy-MT3 Q6_K 1.4 GB + PaddleOCR-VL GGUF/mmproj 1.8 GB |
+
+External tools (invoked as subprocesses, see [Credits](#credits)):
+
+| Tool | Needed for |
 |---|---|
-| Python 3.11+ | |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) (`llama-server`, CUDA build) | runs the translation model locally |
-| [Pandoc](https://pandoc.org) | DOCX / Markdown / HTML / TXT normalization |
-| [Calibre](https://calibre-ebook.com) (`ebook-convert`) | PDF and other formats |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (`llama-server`) | translation model, and OCR model with `--mmproj` |
+| [Pandoc](https://pandoc.org) | DOCX / Markdown / HTML / TXT normalization (+ OCR assembly) |
+| [Calibre](https://calibre-ebook.com) (`ebook-convert`) | PDF and other formats (default PDF engine) |
+| `poppler-utils` (`pdftoppm`, `pdfimages`, `pdfinfo`) | page rendering, real-cover extraction, OCR engine |
 | [Docling](https://github.com/docling-project/docling) *(optional)* | alternative PDF engine, in its own venv |
-| [EPUBCheck](https://github.com/w3c/epubcheck) + Java *(optional)* | final validation step |
-| NVIDIA GPU recommended | tested on RTX 3060 Laptop, 6 GB VRAM |
+| [EPUBCheck](https://github.com/w3c/epubcheck) + a JRE *(optional)* | final validation step (QA reports "not run" without it) |
+
+VRAM budget on one 6 GB GPU: translation server ~2 GB *or* OCR server ~4 GB — engines run **sequentially** (normalize finishes, its server stops, then translation starts), so they never compete.
+
+## Getting started (manual, no agent)
 
 ### Setup
 
@@ -140,15 +181,16 @@ cp config.example.toml everything2epub.toml # set model_path (or endpoint)
 ## Usage
 
 ```bash
-# Full book, translated to Italian (default)
+# Full book — default target is English; skipped automatically if already English
 everything2epub "The Empty Space (1995).pdf"
 
-# Language pair + domain glossary
-everything2epub book.epub --from-lang en --to fr --glossary theatre.txt
+# Explicit language pair (source auto-detected if omitted) + domain glossary
+everything2epub book.epub --to it --glossary theatre.txt
+everything2epub livre.epub --from-lang fr --to en
 
-# Conversion only / QA only
+# Conversion only / QA only (QA also prints the detected language)
 everything2epub book.docx --no-translate
-everything2epub book.it.epub --check-only
+everything2epub book.en.epub --check-only
 
 # Quick trial on the first chapters or blocks (tune glossary/prompts cheaply)
 everything2epub book.pdf --max-chapters 2

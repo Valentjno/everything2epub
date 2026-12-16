@@ -173,6 +173,28 @@ def run_qa(
     translate_stats: dict | None = None,
     log=print,
 ) -> dict:
+    """Esegue tutti i controlli QA e costruisce il report.
+
+    Parameters
+    ----------
+    intermediate : Path or None
+        EPUB pre-traduzione, per il confronto immagini/parole; se `None`
+        o uguale a `final`, i confronti sono dichiarati non disponibili.
+    final : Path
+        EPUB da controllare.
+    settings : Settings
+        Configurazione (epubcheck, strict).
+    translate_stats : dict or None
+        Statistiche della traduzione da includere nel report.
+    log : callable, default print
+        Callback di logging.
+
+    Returns
+    -------
+    dict
+        Report con `checks` (links, images, words, epubcheck, translation),
+        `errors` (lista di problemi) e `ok` (True se nessuna).
+    """
     final = Path(final)
     report: dict = {"file": str(final), "checks": {}}
     book = EpubBook(final)

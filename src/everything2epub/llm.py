@@ -65,7 +65,7 @@ def language_code(code_or_name: str) -> str:
     for code, full in LANG_NAMES.items():
         if full.lower() == name:
             return code
-    return name[:2] if name else "it"
+    return name[:2] if name else "en"
 
 
 # Frasi che tradiscono l'eco delle istruzioni del prompt dentro l'output.
@@ -200,6 +200,30 @@ class Translator:
         return content or ""
 
     def translate(self, text: str, delimiters: bool = False, attempt: int = 0) -> str:
+        """Traduce un blocco di testo con il template ufficiale Tencent.
+
+        Parameters
+        ----------
+        text : str
+            Testo sorgente (eventualmente con delimitatori `⟦n⟧`).
+        delimiters : bool, default False
+            Se True usa il template "delimiters" (conserva i marcatori);
+            altrimenti il template default. Il glossario viene allegato
+            solo se il testo contiene termini noti.
+        attempt : int, default 0
+            Indice di ritentativo: varia il seed per ottenere una nuova
+            generazione dal modello.
+
+        Returns
+        -------
+        str
+            Traduzione ripulita (eventuali code meta-verbali tagliate).
+
+        Raises
+        ------
+        TranslationError
+            Se il server non risponde o la risposta non e' utilizzabile.
+        """
         text = text.strip()
         if not text:
             return ""
@@ -266,7 +290,27 @@ def _free_port(preferred: int) -> int:
 
 
 def ensure_server(settings: Settings, log=print) -> ServerHandle:
-    """Usa un endpoint esistente, oppure avvia llama-server dal GGUF."""
+    """Usa un endpoint esistente, oppure avvia llama-server dal GGUF.
+
+    Parameters
+    ----------
+    settings : Settings
+        Configurazione (endpoint oppure model_path/porta/slot).
+    log : callable, default print
+        Callback di logging.
+
+    Returns
+    -------
+    ServerHandle
+        Handle con endpoint ``/v1`` pronto; ``stop()`` termina il processo
+        solo se lo ha avviato questa funzione.
+
+    Raises
+    ------
+    TranslationError
+        Se manca la configurazione del modello, l'endpoint dichiarato non
+        risponde, o il server avviato non diventa sano entro 300 s.
+    """
     if settings.endpoint:
         ep = settings.endpoint.rstrip("/")
         if not ep.endswith("/v1"):

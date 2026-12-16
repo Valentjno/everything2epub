@@ -19,6 +19,7 @@ from pathlib import Path
 from .cache import TranslationCache, cache_key
 from .config import load_settings
 from .epubdoc import translate_epub
+from .langdetect import detect_epub_language, should_skip_translation
 from .llm import Glossary, Translator, ensure_server, has_instruction_leak, language_code
 from .normalize import normalize_to_epub
 from .qa import run_qa, write_report
@@ -71,6 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ocr-endpoint", help="endpoint llama.cpp OCR gia' attivo")
     p.add_argument("--ocr-max-pages", type=int, default=0, help="solo prime N pagine (test OCR)")
     p.add_argument("--no-translate", action="store_true", help="solo conversione in EPUB")
+    p.add_argument("--force-translate", action="store_true",
+                   help="traduci anche se sorgente e target coincidono (default: skip)")
     p.add_argument("--check-only", action="store_true", help="solo QA su un EPUB esistente")
     p.add_argument("--max-chapters", type=int, default=0, help="solo per test: primi N capitoli")
     p.add_argument("--max-blocks", type=int, default=0, help="solo per test: primi N blocchi")
@@ -82,6 +85,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Punto di ingresso CLI: normalizza, rileva la lingua, traduce, verifica.
+
+    Parameters
+    ----------
+    argv : list of str or None
+        Argomenti (None = `sys.argv[1:]`).
+
+    Returns
+    -------
+    int
+        0 = successo, 1 = errore fatale, 2 = QA con errori in modalita strict.
+    """
     args = build_parser().parse_args(argv)
     settings = load_settings(args.config)
     # override CLI
@@ -128,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
         if src.suffix.lower() != ".epub":
             print("errore: --check-only richiede un .epub", file=sys.stderr)
             return 1
+        detected = detect_epub_language(src)
+        print(f"[lang] lingua rilevata: {detected or 'non determinabile'} (target: {target_code})")
         report = run_qa(src, src, settings)
         jpath, mpath = write_report(report, src)
         print(f"[qa] report: {mpath} / {jpath.with_suffix('.json') if False else jpath}")
@@ -146,13 +163,50 @@ def main(argv: list[str] | None = None) -> int:
         print(f"errore di normalizzazione: {exc}", file=sys.stderr)
         return 1
 
+    # --- rilevamento lingua sorgente + skip se gia' nella lingua target ---
+    detected = detect_epub_language(intermediate)
+    explicit_src = settings.source_language
+    explicit_code = (
+        language_code(explicit_src)
+        if explicit_src and explicit_src.lower() != "auto"
+        else None
+    )
+    effective_source = explicit_code or detected
+    print(
+        f"[lang] rilevata={detected or '?'}, sorgente effettiva={effective_source or '?'} "
+        f"(dichiarata={'auto' if not explicit_code else explicit_code}), target={target_code}"
+    )
+    if explicit_code and detected and explicit_code != detected:
+        print(
+            f"[lang] ATTENZIONE: dichiarata '{explicit_code}' ma rilevata '{detected}'; "
+            "uso quella dichiarata (controlla --from-lang)."
+        )
+    skip_same = should_skip_translation(
+        effective_source, target_code, force=args.force_translate
+    )
+
     final = out
     stats_dict = None
     if intermediate.resolve() == out.resolve():
         final = out
     server = None
     try:
-        if not args.no_translate:
+        if skip_same and not args.no_translate:
+            if intermediate.resolve() != out.resolve():
+                shutil.copyfile(intermediate, out)
+            final = out
+            stats_dict = {
+                "blocks_total": 0, "blocks_translated": 0, "blocks_fallback": 0,
+                "blocks_unchanged": 0, "blocks_failed": 0, "failures": [],
+                "skipped_same_language": True,
+                "source_language": effective_source,
+                "target_language": target_code,
+            }
+            print(
+                f"[translate] saltata: documento gia' in '{target_code}' "
+                "(usa --force-translate per tradurre comunque)"
+            )
+        elif not args.no_translate:
             server = ensure_server(settings)
             glossary = Glossary(settings.glossary or None)
             if glossary.entries:

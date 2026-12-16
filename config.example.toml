@@ -3,9 +3,12 @@
 # Ogni chiave puo' essere sovrascritta da CLI o da variabile d'ambiente E2E_*.
 
 [target]
-# Lingua di destinazione: codice o nome completo (it, en, fr, de, es, ...)
-language = "it"
-# "auto": non serve dichiararla, ma se la sai dichiara (migliora i prompt brevi)
+# Lingua di destinazione: codice o nome completo (en, it, fr, de, es, ...)
+# Default: inglese. Se il documento e' gia' in questa lingua, la traduzione
+# viene saltata automaticamente (sovrascrivibile con --force-translate).
+language = "en"
+# Lingua sorgente: "auto" = rilevamento dal documento (en/it/fr/de/es/pt);
+# dichiararla esplicitamente ha precedenza sul rilevamento.
 source_language = "auto"
 
 [model]
