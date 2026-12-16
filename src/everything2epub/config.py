@@ -1,0 +1,155 @@
+"""Configurazione minimale: default sensati + TOML opzionale + env E2E_* + CLI.
+
+Priorita': CLI > variabili d'ambiente > everything2epub.toml > default.
+Vedi config.example.toml per tutte le chiavi.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ENV_PREFIX = "E2E_"
+
+
+@dataclass
+class Settings:
+    # target / source
+    target_language: str = "it"
+    source_language: str = "auto"
+    # model / server
+    endpoint: str = ""  # es. http://127.0.0.1:8091/v1 (se gia' in esecuzione)
+    model_path: str = ""
+    llama_server: str = ""
+    port: int = 8091
+    parallel: int = 4
+    context_per_slot: int = 4096
+    temperature: float = 0.7
+    top_p: float = 0.6
+    top_k: int = 20
+    repeat_penalty: float = 1.05
+    max_output_tokens: int = 3072
+    # translate
+    workers: int = 4
+    glossary: str = ""
+    cache_dir: str = ".cache/translation"
+    max_attempts: int = 3
+    # tools
+    pandoc: str = "pandoc"
+    ebook_convert: str = "ebook-convert"
+    epubcheck_jar: str = ""
+    java: str = "java"
+    pdf_engine: str = "calibre"  # calibre | docling
+    docling_python: str = ""
+    # qa
+    run_epubcheck: bool = True
+    strict: bool = False
+
+    model_tag: str = field(default="hy-mt3")
+
+    def apply_env(self) -> "Settings":
+        mapping = {
+            "TARGET_LANGUAGE": "target_language",
+            "SOURCE_LANGUAGE": "source_language",
+            "ENDPOINT": "endpoint",
+            "MODEL_PATH": "model_path",
+            "LLAMA_SERVER": "llama_server",
+            "PORT": "port",
+            "PARALLEL": "parallel",
+            "WORKERS": "workers",
+            "GLOSSARY": "glossary",
+            "CACHE_DIR": "cache_dir",
+            "PANDOC": "pandoc",
+            "EBOOK_CONVERT": "ebook_convert",
+            "EPUBCHECK_JAR": "epubcheck_jar",
+            "JAVA": "java",
+            "PDF_ENGINE": "pdf_engine",
+            "DOCLING_PYTHON": "docling_python",
+        }
+        for env_key, attr in mapping.items():
+            val = os.environ.get(ENV_PREFIX + env_key)
+            if not val:
+                continue
+            cur = getattr(self, attr)
+            if isinstance(cur, bool):
+                setattr(self, attr, val.lower() in ("1", "true", "yes"))
+            elif isinstance(cur, int):
+                setattr(self, attr, int(val))
+            elif isinstance(cur, float):
+                setattr(self, attr, float(val))
+            else:
+                setattr(self, attr, val)
+        return self
+
+
+def _coerce(settings: Settings, key: str, value) -> None:
+    if not hasattr(settings, key):
+        return
+    cur = getattr(settings, key)
+    if isinstance(cur, bool):
+        setattr(settings, key, bool(value))
+    elif isinstance(cur, int):
+        setattr(settings, key, int(value))
+    elif isinstance(cur, float):
+        setattr(settings, key, float(value))
+    else:
+        setattr(settings, key, str(value))
+
+
+_SECTION_MAP = {
+    "target": {"language": "target_language", "source_language": "source_language"},
+    "model": {
+        "endpoint": "endpoint",
+        "model_path": "model_path",
+        "llama_server": "llama_server",
+        "port": "port",
+        "parallel": "parallel",
+        "context_per_slot": "context_per_slot",
+        "temperature": "temperature",
+        "top_p": "top_p",
+        "top_k": "top_k",
+        "repeat_penalty": "repeat_penalty",
+        "max_output_tokens": "max_output_tokens",
+    },
+    "translate": {
+        "workers": "workers",
+        "glossary": "glossary",
+        "cache_dir": "cache_dir",
+        "max_attempts": "max_attempts",
+    },
+    "tools": {
+        "pandoc": "pandoc",
+        "ebook_convert": "ebook_convert",
+        "epubcheck_jar": "epubcheck_jar",
+        "java": "java",
+        "pdf_engine": "pdf_engine",
+        "docling_python": "docling_python",
+    },
+    "qa": {"run_epubcheck": "run_epubcheck", "strict": "strict"},
+}
+
+
+def load_settings(config_path: str | Path | None = None) -> Settings:
+    """Default -> TOML (se esiste) -> env. La CLI applica le sue override dopo."""
+    s = Settings()
+    candidates: list[Path] = []
+    if config_path:
+        candidates.append(Path(config_path))
+    else:
+        candidates.append(Path("everything2epub.toml"))
+    for path in candidates:
+        if path.is_file():
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+            for section, keys in _SECTION_MAP.items():
+                for toml_key, attr in keys.items():
+                    if section in data and toml_key in data[section]:
+                        _coerce(s, attr, data[section][toml_key])
+            break
+    s.apply_env()
+    if s.model_path:
+        s.model_tag = Path(s.model_path).name
+    elif s.endpoint:
+        s.model_tag = f"endpoint:{s.endpoint}"
+    return s

@@ -1,0 +1,29 @@
+# modelli (mai in git)
+*.gguf
+models/
+llm/
+
+# output e lavori
+*.epub
+!tests/**/*.epub
+*.pdf
+*.docx
+work/
+out/
+.cache/
+*.work/
+
+# report QA generati
+*.qa.json
+*.qa.md
+
+# python
+.pytest_cache/
+__pycache__/
+*.egg-info/
+.venv/
+venv*/
+
+# segreti / config personale
+everything2epub.toml
+.env

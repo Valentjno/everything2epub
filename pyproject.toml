@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "everything2epub"
+version = "0.1.0"
+description = "Convert any document (PDF, EPUB, DOCX, Markdown, HTML, TXT) to a clean EPUB translated into your target language, fully local (Hy-MT3 + llama.cpp), with graphic/link QA."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "All rights reserved (private project)" }
+dependencies = [
+    "lxml>=5.0",
+]
+
+# Optional, heavy: only needed for the Docling PDF engine.
+[project.optional-dependencies]
+docling = ["docling>=2.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+everything2epub = "everything2epub.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/everything2epub"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

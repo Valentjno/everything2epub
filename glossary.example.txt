@@ -1,0 +1,9 @@
+# Glossario di esempio — formato: termine = traduzione
+# Hy-MT3 lo riceve solo per i blocchi che contengono davvero il termine.
+# Esempio teatrale (libri di Peter Brook / recitazione):
+beat = battuta d'azione
+slate = ciak
+eyeline = asse dello sguardo
+mark = segno (di scena)
+callback = richiamo
+audition = audizione

@@ -1,0 +1,49 @@
+# everything2epub — configurazione di esempio.
+# Copia in everything2epub.toml (gitignorato) e modifica a piacere.
+# Ogni chiave puo' essere sovrascritta da CLI o da variabile d'ambiente E2E_*.
+
+[target]
+# Lingua di destinazione: codice o nome completo (it, en, fr, de, es, ...)
+language = "it"
+# "auto": non serve dichiararla, ma se la sai dichiara (migliora i prompt brevi)
+source_language = "auto"
+
+[model]
+# Una delle due modalita' (in ordine di precedenza):
+# 1) endpoint di un llama-server gia' in esecuzione
+# endpoint = "http://127.0.0.1:8091/v1"
+# 2) percorso del GGUF: il tool avvia e ferma da solo llama-server
+model_path = "/home/valentino/llm/models/Hy-MT3-1.8B.Q6_K.eosfix.gguf"
+# llama_server = "/home/valentino/llm/bin/llama-b11928/llama-server"
+port = 8091
+# Slot paralleli del server (contesto totale = context * parallel).
+# RTX 3060 6GB + 1.8B Q6_K: 4 slot @4096 stanno larghi.
+parallel = 4
+context_per_slot = 4096
+# Parametri consigliati dalla scheda Tencent per Hy-MT3 1.8B/7B
+temperature = 0.7
+top_p = 0.6
+top_k = 20
+repeat_penalty = 1.05
+max_output_tokens = 3072
+
+[translate]
+workers = 4            # richieste parallele (<= slot del server)
+glossary = ""          # file "termine = traduzione" per riga (opzionale)
+cache_dir = ".cache/translation"
+max_attempts = 3
+
+[tools]
+# Percorsi opzionali; di default si cerca in PATH (e per llama-server anche ~/llm/bin/*)
+# pandoc = "pandoc"
+# ebook_convert = "ebook-convert"       # Calibre
+# epubcheck_jar = "/path/epubcheck.jar" # oppure epubcheck in PATH
+# java = "java"
+# Motore PDF: "calibre" (fedelta' immagini originali) | "docling" (struttura migliore)
+pdf_engine = "calibre"
+# Interprete con docling installato (richiesto solo con pdf_engine=docling)
+# docling_python = "/path/venv/bin/python"
+
+[qa]
+run_epubcheck = true
+strict = false         # true: exit code 2 se epubcheck/link falliscono
