@@ -18,6 +18,22 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
   requirements table and a manual no-agent flow.
 
 ### Added
+- **OCR inline-figure preservation** (no new model needed): full illustration
+  pages were already kept whole; inline figures are now cropped from the rendered
+  page — via Docling layout `PictureItem` boxes when `docling_python` is set
+  (`docling_layout.py` subprocess), else an ink-projection heuristic (Pillow,
+  new `ocr` extra) — and inserted into the page Markdown at the VL placeholder,
+  before its caption, or at page end. Verified on a synthetic text+chart page:
+  exact chart crop in the EPUB, epubcheck OK. (Raw PaddleOCR-VL `OCR:` output
+  contains only text+caption, no figure placeholder, hence external cropping.)
+- **Model benchmarks & profiles**: paper scores (7B-IQ2 ≈89.6 vs 1.8B-Q8 ≈82.1
+  aggregate) and local `llama-bench`/server measurements. Corrected record: the
+  early "~2 tok/s" 7B server readings were a KV/VRAM-spill artifact of
+  `-c 8192 -np 2`; with `-c 4096 -np 1` the 7B-IQ2 server does ~19 tok/s
+  single-stream (50 tok/s bench). Setup now downloads the official **1.8B Q8_0**
+  (best 1.8B quant, EOS already correct — the old script looked for a Q6_K file
+  that doesn't exist in Tencent's official repo) as the speed default, with an
+  opt-in `DOWNLOAD_7B_IQ2=1` quality profile (parallel=1/ctx4096/workers=1).
 - **Remote/OpenAI endpoint support**: `Translator` now auto-detects endpoint
   flavor (local → llama.cpp params incl. `top_k`/`repeat_penalty`; remote →
   plain OpenAI params), sends `Authorization: Bearer` when `E2E_API_KEY`/`api_key`

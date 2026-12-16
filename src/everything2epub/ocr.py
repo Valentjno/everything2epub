@@ -206,8 +206,219 @@ def clean_pages(pages_text: list[str]) -> list[str]:
     return cleaned
 
 
-def pages_to_markdown(pages: list[Path], texts: list[str], md_dir: Path) -> Path:
-    """Assembla il Markdown del libro; pagine-illustrazione -> immagine intera."""
+def _layout_figure_boxes(
+    pdf_path: Path, settings: Settings, workdir: Path, log=print
+) -> dict[int, list[tuple[float, float, float, float]]]:
+    """Bounding box delle figure da Docling (PictureItem), se disponibile.
+
+    Parameters
+    ----------
+    pdf_path : Path
+        PDF sorgente.
+    settings : Settings
+        Deve avere `docling_python` impostato (venv con Docling).
+    workdir : Path
+        Cartella per il JSON temporaneo.
+    log : callable
+        Callback di logging.
+
+    Returns
+    -------
+    dict
+        {pagina (1-based): [(l, t, r, b) in punti PDF, origine top-left]}.
+        Vuoto se Docling non e' configurato o fallisce (fallback euristico).
+    """
+    if not settings.docling_python:
+        log("[ocr] figure: docling_python non impostato, uso il rilevatore euristico (meno preciso)")
+        return {}
+    out_json = (workdir / "ocr" / "figures.json").resolve()
+    cmd = [
+        settings.docling_python, "-m", "everything2epub.docling_layout",
+        str(pdf_path.resolve()), str(out_json), str(settings.ocr_max_pages or 0),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir)
+    if proc.returncode != 0 or not out_json.is_file():
+        log(f"[ocr] figure: layout Docling fallito, uso il rilevatore euristico: {(proc.stderr or '')[-300:]}")
+        return {}
+    boxes: dict[int, list] = {}
+    for fig in json.loads(out_json.read_text(encoding="utf-8")):
+        boxes.setdefault(int(fig["page"]), []).append(tuple(float(v) for v in fig["box"]))
+    return boxes
+
+
+def _heuristic_figure_boxes_px(img_path: Path) -> list[tuple[int, int, int, int]]:
+    """Figure candidate per proiezione d'inchiostro (fallback senza Docling).
+
+    Parameters
+    ----------
+    img_path : Path
+        PNG della pagina renderizzata.
+
+    Returns
+    -------
+    list of tuple
+        [(x0, y0, x1, y1) in pixel]; vuoto se Pillow manca o non trova nulla.
+        Criteri conservativi: bande separate da >=32 px bianchi, altezza
+        >=180 px, densita' d'inchiostro >=0.14, larghezza >=30% pagina.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        return []
+    im = Image.open(img_path).convert("L")
+    w, h = im.size
+    small = im.resize((max(1, w // 4), max(1, h // 4)))
+    sw, sh = small.size
+    px = small.load()
+    row_stats = []
+    for y in range(sh):
+        ink = 0
+        minx, maxx = sw, -1
+        for x in range(sw):
+            if px[x, y] < 180:
+                ink += 1
+                minx = min(minx, x)
+                maxx = max(maxx, x)
+        row_stats.append((ink, minx, maxx))
+    bands: list[tuple[int, int]] = []
+    start = None
+    gap = 0
+    last = 0
+    for y, (ink, _, _) in enumerate(row_stats):
+        if ink > 0:
+            if start is None:
+                start = y
+            gap = 0
+            last = y
+        elif start is not None:
+            gap += 1
+            if gap >= 8:  # >=32 px originali di respiro tra i blocchi
+                bands.append((start, last + 1))
+                start = None
+                gap = 0
+    if start is not None:
+        bands.append((start, last + 1))
+    boxes = []
+    for y0, y1 in bands:
+        ink = sum(row_stats[y][0] for y in range(y0, y1))
+        minx = min(row_stats[y][1] for y in range(y0, y1) if row_stats[y][0] > 0)
+        maxx = max(row_stats[y][2] for y in range(y0, y1) if row_stats[y][0] > 0)
+        height_px = (y1 - y0) * 4
+        density = ink / max(1, (y1 - y0) * sw)
+        width_frac = ((maxx - minx + 1) * 4) / max(1, w)
+        if height_px >= 180 and density >= 0.14 and width_frac >= 0.30:
+            boxes.append((minx * 4, y0 * 4, min((maxx + 1) * 4, w), min(y1 * 4, h)))
+    return boxes
+
+
+def _extract_page_crops(
+    pages: list[Path],
+    texts: list[str],
+    md_dir: Path,
+    settings: Settings,
+    pdf_path: Path,
+    workdir: Path,
+    log=print,
+) -> dict[int, list[Path]]:
+    """Ritaglia le figure inline dalle pagine di testo (mai perse).
+
+    Parameters
+    ----------
+    pages : list of Path
+        PNG renderizzati (stessa lunghezza di `texts`).
+    texts : list of str
+        Testi OCR puliti per pagina.
+    md_dir : Path
+        Cartella `ocr/`; i ritagli vanno in `md_dir/pages/`.
+    settings, pdf_path, workdir, log
+        Vedi :func:`_layout_figure_boxes`.
+
+    Returns
+    -------
+    dict
+        {pagina (1-based): [Path dei PNG ritagliati]}; pagine-illustrazione
+        escluse (gia' conservate intere da `pages_to_markdown`).
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        log("[ocr] figure: Pillow non disponibile (pip install '.[ocr]'), figure inline non ritagliate")
+        return {}
+    layout_boxes = _layout_figure_boxes(pdf_path, settings, workdir, log=log)
+    scale = settings.ocr_dpi / 72.0
+    crops: dict[int, list[Path]] = {}
+    pages_dir = md_dir / "pages"
+    for idx, (img, text) in enumerate(zip(pages, texts), start=1):
+        if len(re.sub(r"\s+", "", text)) < 40:
+            continue  # pagina-illustrazione: intera, nessun ritaglio
+        if idx in layout_boxes:
+            with Image.open(img) as im:
+                W, H = im.size
+                boxes_px = [
+                    (int(l * scale), int(t * scale), int(r * scale), int(b * scale))
+                    for (l, t, r, b) in layout_boxes[idx]
+                ]
+        else:
+            boxes_px = _heuristic_figure_boxes_px(img)
+            with Image.open(img) as im:
+                W, H = im.size
+        kept: list[Path] = []
+        rects: list[tuple[int, int, int, int]] = []
+        with Image.open(img) as im:
+            W, H = im.size
+            for (x0, y0, x1, y1) in boxes_px:
+                x0 = max(0, min(x0, W - 1)); y0 = max(0, min(y0, H - 1))
+                x1 = max(x0 + 1, min(x1, W)); y1 = max(y0 + 1, min(y1, H))
+                if (x1 - x0) < 100 or (y1 - y0) < 100:
+                    continue
+                if (x1 - x0) * (y1 - y0) < 0.01 * W * H:
+                    continue
+                # dedupe: scarta se quasi coincide con un ritaglio gia' preso
+                dup = False
+                for (a0, b0, a1, b1) in rects:
+                    inter = max(0, min(x1, a1) - max(x0, a0)) * max(0, min(y1, b1) - max(y0, b0))
+                    if inter > 0.5 * min((x1 - x0) * (y1 - y0), (a1 - a0) * (b1 - b0)):
+                        dup = True
+                        break
+                if dup:
+                    continue
+                rects.append((x0, y0, x1, y1))
+                pad = 8
+                crop = im.crop((max(0, x0 - pad), max(0, y0 - pad),
+                                min(W, x1 + pad), min(H, y1 + pad)))
+                out = pages_dir / f"fig-p{idx:03d}-{len(kept)+1}.png"
+                crop.save(out)
+                kept.append(out)
+        if kept:
+            crops[idx] = kept
+            log(f"[ocr] figure: pagina {idx}: {len(kept)} ritaglio/i inline")
+    return crops
+
+
+def pages_to_markdown(
+    pages: list[Path],
+    texts: list[str],
+    md_dir: Path,
+    crops_by_page: dict[int, list[Path]] | None = None,
+) -> Path:
+    """Assembla il Markdown del libro; pagine-illustrazione -> immagine intera.
+
+    Parameters
+    ----------
+    pages, texts, md_dir
+        Pagine renderizzate, testi OCR puliti (stessa lunghezza) e cartella
+        di output (le immagini sono referenziate come ``pages/<nome>``).
+    crops_by_page : dict or None
+        Ritagli figura per pagina (1-based) da :func:`_extract_page_crops`:
+        inseriti al primo placeholder figura del VL, o prima della caption,
+        o in fondo alla pagina — mai persi.
+
+    Returns
+    -------
+    Path
+        Il file ``book.md`` scritto.
+    """
+    crops_by_page = crops_by_page or {}
     md_dir.mkdir(parents=True, exist_ok=True)
     parts: list[str] = []
     for idx, (img, text) in enumerate(zip(pages, texts), start=1):
@@ -217,9 +428,34 @@ def pages_to_markdown(pages: list[Path], texts: list[str], md_dir: Path) -> Path
             # (il .md vive in ocr_dir/, le pagine renderizzate in ocr_dir/pages/)
             parts.append(f"![](pages/{img.name})\n")
             continue
-        # placeholder figura del modello senza file reale: rimuovili
-        # (la pagina intera non viene duplicata per figure inline in v1)
-        text = _FIGURE_IMG_RE.sub("", text)
+        crops = crops_by_page.get(idx, [])
+        refs = [f"![](pages/{c.name})" for c in crops]
+        placeholders = list(_FIGURE_IMG_RE.finditer(text))
+        if refs and placeholders:
+            rebuilt: list[str] = []
+            pos = 0
+            for j, m in enumerate(placeholders):
+                rebuilt.append(text[pos:m.start()])
+                if j == 0:
+                    rebuilt.append("\n\n" + "\n\n".join(refs) + "\n\n")
+                pos = m.end()
+            rebuilt.append(text[pos:])
+            text = "".join(rebuilt)
+        elif refs:
+            caption = re.search(
+                r"(?im)^[ \t]*(figure|fig\.|table|plate|illustration)\b", text
+            )
+            if caption:
+                text = (
+                    text[:caption.start()]
+                    + "\n\n" + "\n\n".join(refs) + "\n\n"
+                    + text[caption.start():]
+                )
+            else:
+                text = text + "\n\n" + "\n\n".join(refs)
+        else:
+            # placeholder figura del modello senza ritaglio disponibile
+            text = _FIGURE_IMG_RE.sub("", text)
         parts.append(text)
         parts.append("")
     md_path = md_dir / "book.md"
@@ -269,7 +505,10 @@ def ocr_pdf_to_epub(
         server.stop()
     log(f"[ocr] OCR completato su {len(texts)} pagine")
     texts = clean_pages(texts)
-    md_path = pages_to_markdown(pages, texts, ocr_dir)
+    crops = _extract_page_crops(
+        pages, texts, ocr_dir, settings, pdf_path, workdir, log=log
+    )
+    md_path = pages_to_markdown(pages, texts, ocr_dir, crops_by_page=crops)
     pandoc = _which("pandoc", settings.pandoc)
     title = pdf_title(pdf_path)
     _run(

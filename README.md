@@ -7,7 +7,7 @@
 
 [![Python](https://img.shields.io/badge/Python->=3.11-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
 [![Fully local](https://img.shields.io/badge/100%25-local%20%7C%20no%20cloud-2ea44f?style=flat-square)](docs/PIPELINE.md)
-[![Model](https://img.shields.io/badge/model-Hy--MT3%201.8B%20Q6__K-7c3aed?style=flat-square)](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)
+[![Model](https://img.shields.io/badge/model-Hy--MT3%201.8B%20Q8__0-7c3aed?style=flat-square)](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)
 [![Runtime dependency](https://img.shields.io/badge/runtime%20deps-1%20(lxml)-lightgrey?style=flat-square)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey?style=flat-square)](LICENSE)
 
@@ -55,7 +55,7 @@ The core design decision: **never route through PDF.** PDF is a page-layout form
 
 Two measured consequences drive the defaults (full evidence in [docs/PIPELINE.md](docs/PIPELINE.md)):
 
-- **Model:** Hy-MT3-1.8B Q6_K at ~100 tok/s vs the community 7B Q4_K_M at ~2 tok/s on an RTX 3060 Laptop (6 GB) — similar sample quality, ~50× speed difference. Default: **1.8B**.
+- **Model:** in Tencent's benchmarks the 7B beats the 1.8B by ~7 points even at IQ2 quantization (≈89.6 vs ≈82.1 aggregate). Locally on an RTX 3060 6 GB, the official **1.8B Q8_0** (best 1.8B quant, EOS already correct) runs at ~110 tok/s in `llama-bench`, while the official **7B IQ2** runs at ~50 tok/s bench / ~19 tok/s single-stream server — usable, 3–5× slower. Default: **1.8B Q8_0** for speed; documented 7B-IQ2 quality profile for best quality that fits. Details in [docs/PIPELINE.md](docs/PIPELINE.md).
 - **PDF engine:** Calibre preserves embedded images byte-identically; Docling splits fewer paragraphs but re-renders images, loses most italics in HTML export, and took 434 s on the test book. Default: **Calibre**, Docling optional.
 
 ## Architecture
@@ -147,7 +147,7 @@ flowchart TD
 | CPU | any 64-bit, 4 cores | 4 threads used by servers |
 | RAM | 8 GB | 12 GB free during full-book runs |
 | GPU | *optional* (CPU inference works, much slower) | NVIDIA RTX 3060 Laptop, **6 GB VRAM** |
-| Disk | ~4 GB (models) + tools | Hy-MT3 Q6_K 1.4 GB + PaddleOCR-VL GGUF/mmproj 1.8 GB |
+| Disk | ~4 GB (models) + tools | Hy-MT3 Q8_0 1.8 GB (+ optional 7B IQ2 3.7 GB) + PaddleOCR-VL GGUF/mmproj 1.8 GB |
 
 External tools (invoked as subprocesses, see [Credits](#credits)):
 
@@ -168,7 +168,7 @@ VRAM budget on one 6 GB GPU: translation server ~2 GB *or* OCR server ~4 GB — 
 
 ```bash
 git clone <this-repo> everything2epub && cd everything2epub
-./scripts/setup.sh                          # venv + downloads Hy-MT3-1.8B Q6_K + EOS patch
+./scripts/setup.sh                          # venv + downloads Hy-MT3-1.8B Q8_0 + PaddleOCR-VL (+EOS check)
 cp config.example.toml everything2epub.toml # set model_path (or endpoint)
 ```
 
@@ -222,14 +222,16 @@ Measured on the development machine (RTX 3060 Laptop 6 GB, 12 GB RAM free):
 
 | Component | Measurement |
 |---|---|
-| Hy-MT3-1.8B Q6_K (4 slots @ 4096 ctx) | ~80–105 tok/s, ~2 GB VRAM |
-| Hy-MT3-7B Q4_K_M (community) | ~1.5–3.7 tok/s, 5.9 GB VRAM — kept as an option, not the default |
+| Hy-MT3-1.8B Q8_0 official (`llama-bench` tg64) | 110 tok/s, 1.77 GiB — best 1.8B quant (paper: within 0.6 pts of BF16), EOS already correct |
+| Hy-MT3-1.8B Q6_K community (`llama-bench` tg64) | 49 tok/s, 1.37 GiB — superseded by Q8_0 above |
+| Hy-MT3-7B IQ2 official (`llama-bench` tg64 / server 1 slot) | 50 tok/s bench; ~19 tok/s single-stream server, VRAM ~5.8 GB at `-c 4096 -np 1` — best-quality profile that fits |
+| Hy-MT3-7B Q4_K_M community (`llama-bench` tg64) | 33 tok/s (unstable), 4.3 GiB — IQ2 official preferred on this GPU |
 | Calibre PDF → EPUB (Brook) | seconds; preserves original embedded images |
 | Docling PDF → HTML (Brook) | 434 s; fewer paragraph splits, images re-rendered, italics mostly lost |
 | PaddleOCR-VL OCR (scanned book, 54 pp @200 dpi) | ~4–8 s/page, ~4 GB VRAM; near-perfect text on the 1833 test scan |
 
 > [!WARNING]
-> Scanned/image-only PDFs need the optional OCR engine (`--pdf-engine ocr`, PaddleOCR-VL weights + `poppler-utils`). Inline figure crops are not yet extracted (full illustration pages are kept as images); for complex layouts consider a dedicated vision converter such as [pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) — studied for this project, not used (its PolyForm Noncommercial license forbids commercial reuse).
+> Scanned/image-only PDFs need the optional OCR engine (`--pdf-engine ocr`, PaddleOCR-VL weights + `poppler-utils`). Illustration pages are kept whole; inline figures are cropped via Docling layout boxes when `docling_python` is configured, with an ink-projection heuristic as fallback — neither is perfect on complex layouts, so spot-check the EPUB. For very complex scans consider a dedicated vision converter such as [pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) — studied for this project, not used (its PolyForm Noncommercial license forbids commercial reuse).
 
 ## Credits
 
@@ -239,7 +241,7 @@ This project is a thin orchestration layer: the heavy lifting is done by mature 
 
 | Component | Role | License | Repository |
 |---|---|---|---|
-| [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Tencent) | translation model (GGUF Q6_K) | Apache-2.0 | [huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Tencent) | translation model (GGUF Q8_0; optional 7B IQ2 quality profile) | Apache-2.0 | [huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) · [7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) |
 | [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) (PaddlePaddle) | OCR page reading for scanned PDFs (GGUF + mmproj) | Apache-2.0 | [huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | model inference server | MIT | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) |
 | [Pandoc](https://pandoc.org) | DOCX/MD/HTML/TXT → EPUB | GPL-2.0-or-later | [jgm/pandoc](https://github.com/jgm/pandoc) |
@@ -298,7 +300,7 @@ Example — "translate everything to Italian with my local model, OCR for scans"
 language = "it"
 
 [model]
-model_path = "/home/valentino/llm/models/Hy-MT3-1.8B.Q6_K.eosfix.gguf"
+model_path = "/home/valentino/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
 
 [tools]
 pdf_engine = "ocr"
@@ -319,10 +321,16 @@ ocr_mmproj_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-
 ### Models and endpoints
 
 **Which translation model runs by default, and where is it?**
-Hy-MT3-1.8B Q6_K from [Hugging Face](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF), downloaded by `./scripts/setup.sh` to `~/llm/models/` with the EOS fix applied — hence the `.eosfix.gguf` filename you put in `[model] model_path`. Without the EOS patch the server never stops generating (see the setup warning in [Getting started](#getting-started)); to patch manually: `.venv/bin/python scripts/patch_eos.py ~/llm/models/Hy-MT3-1.8B.Q6_K.gguf`.
+Hy-MT3-1.8B **Q8_0** (the best 1.8B quantization; Tencent's paper: within 0.6 points of BF16) from [Hugging Face](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF), downloaded by `./scripts/setup.sh` to `~/llm/models/` — its EOS metadata is already correct (`120020`), unlike some community quants (e.g. the older community Q6_K, fixed by our `.eosfix.gguf` copies). If you use a community GGUF and generation never stops, patch it manually: `.venv/bin/python scripts/patch_eos.py <your-gguf>` produces a `*.eosfix.gguf` sibling to use as `model_path`.
 
 **Why the 1.8B and not the 7B?**
-Measured on a 6 GB GPU: ~100 tok/s and ~2 GB VRAM vs ~2 tok/s and 5.9 GB VRAM for the community 7B Q4_K_M, with comparable quality on test passages (both follow glossaries and preserve delimiters). A full book is ~20 minutes vs ~14 hours. The 7B still works — just point `[model] model_path` at its GGUF (and lower `parallel`/`context_per_slot` to fit VRAM).
+Two different questions: *which model is better in general?* and *which runs best on this PC?*
+
+**General benchmarks (Tencent's paper/report):** the 7B is clearly stronger — TransRubric aggregate ≈86.1 vs ≈80 for the 1.8B (BF16), and even the aggressive **7B-IQ2** quantization stays ahead of every 1.8B quant (≈89.6 vs ≈82.1 on the headline column; IQ2 drops ≤1.95 points from 7B BF16, while 1.8B-Q8 stays within 0.6 points of 1.8B BF16). So the best *model* is the 7B.
+
+**On this PC (RTX 3060, 6 GB), measured locally:** 1.8B-Q8_0 = 110 tok/s (`llama-bench`), 7B-IQ2 = 50 tok/s bench and ~19 tok/s single-stream in the server with a lean config (`-c 4096 -np 1`, VRAM 5.8 GB — earlier "~2 tok/s" readings were a server KV/VRAM-spill artifact, not the model). The 7B-IQ2 *does* fit and run decently, at 3–5× the time of the 1.8B (a 70k-word book: ~20 min vs ~1 h). Spot checks (EN→IT, FR→IT prose) showed no dramatic difference on single passages, but the paper's aggregate gap is real.
+
+**So:** default = **1.8B Q8_0** (best 1.8B version, fastest, EOS correct) for everyday books; for maximum quality use the documented **7B-IQ2 quality profile** — download with `DOWNLOAD_7B_IQ2=1 ./scripts/setup.sh`, then set `[model] model_path` to the 7B-IQ2 file with `parallel = 1`, `context_per_slot = 4096`, `[translate] workers = 1` (see [config.example.toml](config.example.toml)).
 
 **Can I use a different OpenAI-compatible endpoint?**
 Yes — anything exposing `POST /v1/chat/completions`. Three setups:

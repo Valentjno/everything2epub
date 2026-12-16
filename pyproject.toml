@@ -16,6 +16,7 @@ dependencies = [
 # Optional, heavy: only needed for the Docling PDF engine.
 [project.optional-dependencies]
 docling = ["docling>=2.0"]
+ocr = ["pillow>=10"]  # figure crops from OCR pages
 dev = ["pytest>=8"]
 
 [project.scripts]

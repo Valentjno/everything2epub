@@ -20,7 +20,14 @@ source_language = "auto"
 # endpoint_flavor = "auto"     # auto | llamacpp | openai
 # model_name = "nome-modello"  # se il server richiede il campo "model"
 # 2) percorso del GGUF: il tool avvia e ferma da solo llama-server
-model_path = "/home/valentino/llm/models/Hy-MT3-1.8B.Q6_K.eosfix.gguf"
+# Default veloce: 1.8B Q8_0 ufficiale (miglior quant; EOS gia' corretto).
+model_path = "/home/valentino/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
+# Profilo QUALITA' (Tencent paper: 7B-IQ2 ~89.6 vs 1.8B-Q8 ~82.1 aggregato;
+# misurato qui: server ~19 tok/s singolo stream, ~3-5x piu' lento del 1.8B):
+# model_path = "/home/valentino/llm/models/Hy-MT3-7B-IQ2.gguf"
+# parallel = 1
+# context_per_slot = 4096
+# (in [translate] workers = 1)  -- scarica con DOWNLOAD_7B_IQ2=1 ./scripts/setup.sh
 # llama_server = "/home/valentino/llm/bin/llama-b11928/llama-server"
 port = 8091
 # Slot paralleli del server (contesto totale = context * parallel).

@@ -54,28 +54,47 @@ nostro scopo "testo digitale → traduzione"), `wisupai/e2m` e
 `bilingual_book_maker` (idea del modo "traduci in place conservando la
 struttura"). Il codice qui è nostro e sottile: orchestriamo tool maturi.
 
-## Traduzione: Hy-MT3 1.8B Q6_K vs 7B Q4_K_M
+## Traduzione: Hy-MT3 1.8B vs 7B — benchmark generali e misure locali
 
 Entrambi i modelli sono *modelli di sola traduzione* (niente chat generale),
 addestrati con prompt-template ufficiali Tencent (default / delimitatori /
 terminologia — li usiamo tali e quali, vedi `llm.py`). Lingua target
 configurabile su 102 lingue, nomi completi nei prompt ("Italian", non "it").
 
-Misure sulla RTX 3060 6 GB (stessi 5 test: prosa, marker, glossario, breve, lungo):
+**Benchmark generali (paper Tencent, TransRubric — punteggi più alti =
+migliore):** il 7B è nettamente superiore al 1.8B in forma BF16
+(aggregato ≈86.1 vs ≈80). La tabella di quantizzazione del paper mostra:
+1.8B-Q8 ≈82.1 (entro 0.6 punti dal BF16), 1.8B-Q4_K_M ≈81.2,
+7B-BF16 ≈90.6, **7B-IQ2 ≈89.6** (calo ≤1.95 punti dal BF16, concentrato sui
+linguaggi a bassa risorsa). Conclusione: il 7B resta avanti di ~7 punti
+anche a 2.7 bpw; il Q8_0 è la migliore quantizzazione del 1.8B.
 
-| Modello | Velocità | VRAM | Note di qualità |
+**Misure locali** (RTX 3060 6 GB, `llama-bench` tg64 salvo nota server):
+
+| Modello | Velocità | VRAM | Note |
 |---|---|---|---|
-| **1.8B Q6_K** (ufficiale, patch EOS) | **~80–105 tok/s** | ~2 GB (4 slot @4096) | prosa corretta e fluida; marker ⟦n⟧ preservati 4/4; glossario seguito |
-| 7B Q4_K_M (community i1) | **~1,5–3,7 tok/s** | 5,9 GB (60 MiB liberi!) | qualità analoga, glossario seguito perfettamente ("beat→battuta d'azione", "slate→ciak") |
+| **1.8B Q8_0 ufficiale** | **110 tok/s** | 1.77 GiB | miglior quant del 1.8B; EOS già corretto (120020); prosa/marker/glossario ok |
+| 1.8B Q6_K community | 49 tok/s (bench) | 1.37 GiB | sostituito dal Q8_0 ufficiale (più lento in bench e EOS da patchare) |
+| **7B IQ2 ufficiale** | 50 tok/s bench; **~19 tok/s** server single-stream (`-c 4096 -np 1`) | ~5.8 GB in server | miglior modello che entra nei 6 GB; prompt-eval 179 tok/s con config leggera |
+| 7B Q4_K_M community (i1) | 33 tok/s bench (instabile) | 4.3 GiB file | preferire IQ2 ufficiale su questa GPU |
 
-Traduzione: il 7B a 2 tok/s impiega ~14 ore per un libro da 100k token;
-il 1.8B ~20 minuti (parallelizzabile su 4 slot). La differenza di qualità
-riscontrata sui campioni è piccola, il costo in tempo è 50×. **Default: 1.8B.**
-Il 7B resta configurabile (VRAM al limite: ridurre slot/contesto).
+Correzione storica: le prime misure server del 7B (~2 tok/s) erano un
+artefatto di configurazione (2 slot × ctx 8192 → KV oltre la VRAM libera →
+spill CPU: prompt-eval a 18 tok/s). Con `-c 4096 -np 1` il prompt-eval sale
+a 179 tok/s e la generazione resta ~19 tok/s single-stream (limite di
+larghezza di banda/kernel IQ2 per `hunyuan-dense`).
 
-### Il bug EOS del GGUF ufficiale 1.8B (importante!)
+**Default: 1.8B Q8_0** per velocità (libro ~20 min). **Profilo qualità:
+7B-IQ2** (`parallel=1`, `context_per_slot=4096`, `workers=1`): ~3–5× più
+lento (~1 h/libro) ma è il modello migliore che entra nel PC. Spot-check
+qualitativi EN→IT/FR→IT: nessuna differenza drammatica sui singoli campioni,
+ma il gap aggregato del paper (~7 punti) è la misura affidabile.
 
-Il GGUF `tencent/Hy-MT3-1.8B-GGUF` dichiara `eos_token_id = 3`. Il vero
+### Il bug EOS nei GGUF 1.8B (importante!)
+
+Le quantizzazioni community del 1.8B (es. la Q6_K usata nei primi test)
+dichiarano `eos_token_id = 3`. L'ufficiale Q8_0 invece ha già il valore
+corretto (verificato: 120020) — per questo ora è il default. Il vero
 fine-turno è il token `120020` (`<｜hy_place▁holder▁no▁2｜>`), che il modello
 emette regolarmente dopo la traduzione — ma llama.cpp non lo riconosce come
 fine generazione (warning: *"special_eos_id is not in special_eog_ids"*).
@@ -214,10 +233,15 @@ a 300 dpi, 54 pagine, layer OCR nascosto illeggibile) → OCR completo in
 ~4 min (2 slot paralleli), testo quasi perfetto, EPUBCheck OK dopo
 traduzione campione in italiano. Velocità ~4–8 s/pagina a 200 dpi.
 
-Limite v1: le figure *inline* referenziate come placeholder dal modello
-vengono rimosse (non ritagliate); le pagine-illustrazione intere sono
-conservate. Il ritaglio per regione (come lo stage `figures` di
-pdf2epub-ai) è il passo successivo naturale.
+Figure: le pagine-illustrazione intere sono conservate tali e quali; le
+figure *inline* vengono ritagliate senza un nuovo modello — bbox dei
+`PictureItem` di layout Docling quando `docling_python` è configurato,
+fallback euristico a proiezione d'inchiostro (Pillow, extra `ocr`) —
+e inserite nel Markdown al placeholder del VL, prima della caption, o in
+fondo alla pagina. Verificato su pagina sintetica testo+grafico: ritaglio
+esatto del grafico nell'EPUB, epubcheck OK. Nessun nuovo modello richiesto;
+senza Docling l'euristica copre i casi comuni (blocchi densi separati da
+bianco), i layout complessi restano il limite noto.
 
 ## Limiti noti
 
