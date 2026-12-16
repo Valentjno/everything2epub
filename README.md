@@ -259,20 +259,140 @@ This project is a thin orchestration layer: the heavy lifting is done by mature 
 
 ## FAQ
 
+> **Mental model first.** Four different things are involved, and most confusion comes from mixing them up:
+> the **coding agent** (OpenCode/Codex/Claude Code — the driver: it checks requirements and runs commands, see [the agent prompt](#for-coding-agents--run-this-first)) →
+> the **CLI** (this tool — the pipeline: normalize, translate, QA) →
+> the **model server** (llama.cpp serving a model) →
+> the **models** themselves (Hy-MT3 *translates*, PaddleOCR-VL *reads scans*, Pandoc/Calibre *convert formats* — none of them is the others).
+
+### Configuration: where do I change what?
+
+Everything is configured in **`everything2epub.toml`** in the directory you run the command from (copy [config.example.toml](config.example.toml) to get started; the file is git-ignored). Per-run overrides exist as CLI flags and `E2E_*` environment variables. **Precedence: CLI flag > env var > TOML > built-in default.**
+
+| I want to change… | TOML (`everything2epub.toml`) | CLI flag | Env var |
+|---|---|---|---|
+| Target language (default `en`) | `[target] language = "it"` | `--to it` | `E2E_TARGET_LANGUAGE=it` |
+| Source language (default: auto-detect) | `[target] source_language = "fr"` | `--from-lang fr` | `E2E_SOURCE_LANGUAGE=fr` |
+| Translate even if already in target language | — (no key) | `--force-translate` | — |
+| Use a local GGUF (tool starts/stops the server) | `[model] model_path = "/path/model.gguf"` | `--model-path` | `E2E_MODEL_PATH` |
+| Use an already-running server | `[model] endpoint = "http://127.0.0.1:8091/v1"` | `--endpoint` | `E2E_ENDPOINT` |
+| Cloud endpoint API key | — (never put secrets in TOML) | `--api-key` (discouraged) | **`E2E_API_KEY`** |
+| Cloud model name (`model` field) | `[model] model_name = "…"` | `--model-name` | `E2E_MODEL_NAME` |
+| Endpoint dialect | `[model] endpoint_flavor = "openai"` | `--endpoint-flavor llamacpp\|openai` | `E2E_ENDPOINT_FLAVOR` |
+| llama-server binary path | `[model] llama_server = "/path/llama-server"` | `--llama-server` | `E2E_LLAMA_SERVER` |
+| Server port / parallel slots / context | `[model] port`, `parallel`, `context_per_slot` | `--port`, `--parallel` | `E2E_PORT`, `E2E_PARALLEL` |
+| Client parallelism | `[translate] workers = 4` | `--workers` | `E2E_WORKERS` |
+| Domain glossary file | `[translate] glossary = "glossary.txt"` | `--glossary glossary.txt` | `E2E_GLOSSARY` |
+| Translation cache location | `[translate] cache_dir = ".cache/translation"` | — | `E2E_CACHE_DIR` |
+| PDF engine (`calibre\|docling\|ocr`) | `[tools] pdf_engine = "ocr"` | `--pdf-engine ocr` | `E2E_PDF_ENGINE` |
+| Docling venv interpreter | `[tools] docling_python = "/path/venv/bin/python"` | — | `E2E_DOCLING_PYTHON` |
+| OCR weights / endpoint / dpi / page limit | `[tools] ocr_model_path`, `ocr_mmproj_path`, `ocr_endpoint`, `ocr_dpi`, `ocr_max_pages` | `--ocr-model-path`, `--ocr-mmproj-path`, `--ocr-endpoint`, `--ocr-max-pages` | `E2E_OCR_*` |
+| pandoc / calibre / epubcheck / java paths | `[tools] pandoc`, `ebook_convert`, `epubcheck_jar`, `java` | — | `E2E_PANDOC`, `E2E_EBOOK_CONVERT`, `E2E_EPUBCHECK_JAR`, `E2E_JAVA` |
+| EPUBCheck on/off, fail-on-QA-errors | `[qa] run_epubcheck`, `strict` | `--strict` (fail part only) | — |
+| Output path / work directory | — (per-run only) | `-o out.epub`, `--workdir DIR` | — |
+
+Example — "translate everything to Italian with my local model, OCR for scans":
+
+```toml
+[target]
+language = "it"
+
+[model]
+model_path = "/home/valentino/llm/models/Hy-MT3-1.8B.Q6_K.eosfix.gguf"
+
+[tools]
+pdf_engine = "ocr"
+ocr_model_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
+ocr_mmproj_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
+```
+
+### Languages and the same-language skip
+
+**What is the default behavior?** The target language defaults to **English**. After normalization the CLI samples the book text and detects the source language (`[lang]` log line). Three outcomes:
+
+- source ≠ target → translate (e.g. French book, `--to it` → detected `fr`, translated).
+- source == target → **translation is skipped**: the intermediate EPUB is copied to the output untouched and *no model server is started* (verified byte-identical on an English book). Use `--force-translate` if you really want a re-translation.
+- detection uncertain (very short/ambiguous text, or a language outside en/it/fr/de/es/pt) → it translates anyway. Declaring `--from-lang` always wins over detection (with a warning if it disagrees with the detected language).
+
+**Which languages can I translate between?** Hy-MT3 supports 102 languages as target (`--to ja`, `--to pt`, …; full names also work: `--to Italian`). Automatic *detection* covers en/it/fr/de/es/pt; for other source languages pass `--from-lang` explicitly (e.g. `--from-lang ja`). The output filename reflects the target: `book.it.epub`, `book.en.epub`, …
+
+### Models and endpoints
+
+**Which translation model runs by default, and where is it?**
+Hy-MT3-1.8B Q6_K from [Hugging Face](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF), downloaded by `./scripts/setup.sh` to `~/llm/models/` with the EOS fix applied — hence the `.eosfix.gguf` filename you put in `[model] model_path`. Without the EOS patch the server never stops generating (see the setup warning in [Getting started](#getting-started)); to patch manually: `.venv/bin/python scripts/patch_eos.py ~/llm/models/Hy-MT3-1.8B.Q6_K.gguf`.
+
+**Why the 1.8B and not the 7B?**
+Measured on a 6 GB GPU: ~100 tok/s and ~2 GB VRAM vs ~2 tok/s and 5.9 GB VRAM for the community 7B Q4_K_M, with comparable quality on test passages (both follow glossaries and preserve delimiters). A full book is ~20 minutes vs ~14 hours. The 7B still works — just point `[model] model_path` at its GGUF (and lower `parallel`/`context_per_slot` to fit VRAM).
+
+**Can I use a different OpenAI-compatible endpoint?**
+Yes — anything exposing `POST /v1/chat/completions`. Three setups:
+
+```bash
+# 1) Local server you run yourself (no key needed)
+llama-server -m your-model.gguf -ngl 99 -c 16384 -np 4 --jinja --host 127.0.0.1 --port 8091 &
+everything2epub book.pdf --endpoint http://127.0.0.1:8091/v1 --to it
+
+# 2) The CLI manages the server for you (default): just set model_path, nothing to run manually
+
+# 3) Cloud OpenAI-compatible API (key via env, model name if required)
+E2E_API_KEY=sk-... everything2epub book.epub --endpoint https://api.example.com/v1 --model-name some-model --to it
+```
+
+The client auto-detects the dialect: local/private hosts get llama.cpp sampling parameters (`top_k`, `repeat_penalty`), remote hosts get the plain OpenAI parameter set (override with `--endpoint-flavor`). For local GGUFs served this way, EOS-patched files are recommended (above).
+
+**Can I use my coding agent's model (Claude/GPT via OpenCode/Codex) for the translation?**
+Not directly — and you don't need to. Agent providers are not exposed as a generic chat-completions endpoint you can point this CLI at; the agent *orchestrates* this tool, it isn't a translation server. If you want a frontier cloud model translating instead of the local one, use setup (3) above with any provider's OpenAI-compatible API.
+
+**Do I need a GPU? What if I only have CPU?**
+No — a CPU build of llama.cpp works (point `[model] llama_server` or `--llama-server` at it; when the CLI starts the server it always passes `-ngl 99`, which a CPU build simply ignores). Expect much slower translation (minutes become hours for a book) and very slow OCR. The GPU is strongly recommended but nothing in the pipeline requires it.
+
+**Windows / macOS?**
+All measurements are from Linux. The components (Pandoc, Calibre, poppler-utils, llama.cpp) exist on all platforms, but two Linux-isms to adjust: the automatic `llama-server` search looks in `~/llm/bin/*/llama-server` (set `[model] llama_server` explicitly elsewhere), and `scripts/setup.sh` is a bash script.
+
+### Engines: which one for my PDF?
+
+| Your PDF | Use | Command |
+|---|---|---|
+| Born-digital, images matter (photos, art, covers) | `calibre` (default) | *(nothing — default)* |
+| Born-digital, messy layout/tables, structure first | `docling` | `--pdf-engine docling` (+ `[tools] docling_python`) |
+| Scanned, image-only, no usable text layer | `ocr` | `--pdf-engine ocr` (+ OCR paths in `[tools]`, poppler-utils installed) |
+
+**Scanned PDF test before committing to a full run:** `everything2epub scan.pdf --pdf-engine ocr --ocr-max-pages 5 --no-translate` renders the first 5 pages, OCRs them, and writes an EPUB you can open to judge quality; the raw OCR Markdown is kept at `<workdir>/ocr/book.md` for inspection. If text is garbled, raise `[tools] ocr_dpi` to 300. If it says the OCR server died immediately, read `llama-server-ocr.log` in the current directory (usually VRAM or an llama.cpp build without PaddleOCR-VL support — any recent build with `--mmproj` support works; b11928 verified).
+
 **Why not convert everything to PDF first, check it, then translate?**
 PDF is a layout format: going through it loses the navigable TOC, true internal links, and original-resolution images. Normalizing directly to EPUB (per-format best tool) and translating text nodes in place preserves all three — see [docs/PIPELINE.md](docs/PIPELINE.md).
 
-**Why is the 1.8B model the default over the 7B?**
-Measured on a 6 GB GPU: ~100 tok/s vs ~2 tok/s, with comparable quality on test passages (both follow glossaries and preserve delimiters). The 7B remains available via `model_path` in the config.
+### Cover, cache, and output files
 
-**Can I use a different OpenAI-compatible endpoint?**
-Yes — any server exposing OpenAI-style `POST /v1/chat/completions` works: set `endpoint` in the TOML or `--endpoint`. Local servers (llama.cpp, LM Studio, Ollama, vLLM) need no key; remote/cloud endpoints work too (`E2E_API_KEY` env var for the key — never commit it — plus `--model-name` if the server requires the `model` field). The client auto-detects the flavor: local endpoints get llama.cpp sampling parameters (`top_k`, `repeat_penalty`), remote ones get the plain OpenAI parameter set (override with `--endpoint-flavor`). The server should serve a translation-capable model you trust; for local GGUFs, EOS-patched files are recommended (see the setup warning above).
+**Will the cover stay the original?**
+Yes, and it is verified, not assumed. EPUB input: copied 1:1 (hash-identical). PDF input: the largest embedded image of page 1 is extracted byte-originally (`pdfimages -j`; fallback: `pdftoppm` render) and installed as the cover — this fixed a real bug where Calibre invented a decorative cover from the *filename* ("brook"). Requires `poppler-utils`; without it, Calibre's generated cover is left as-is. The translation stage never touches media files (the QA image-hash check covers the cover too).
 
-**Can I use my coding agent's model (Claude/GPT via OpenCode/Codex) for the translation?**
-Not directly — and you don't need to. Agent providers are not exposed as a generic chat-completions endpoint you can point this CLI at (the agent orchestrates *this tool*; it isn't a translation server). Translation deliberately uses a small dedicated MT model (Hy-MT3) locally: it's fast (~100 tok/s on a 6 GB GPU), free, private, and tuned for exactly this prompt/delimiter protocol. If you prefer a cloud model for translation, use any OpenAI-compatible cloud endpoint as described above — the agent will simply run the CLI against it.
+**Where does output go, and what is the `.work` directory?**
+Default output is `<sourcename>.<target>.epub` next to your input (override with `-o`). Alongside it, `<outputname>.work/` holds `intermediate.epub` (the untranslated normalized EPUB — useful to diff against) plus engine scratch work (OCR pages/Markdown, extracted media). QA writes `<output>.qa.md` (human) and `<output>.qa.json` (machine) next to the EPUB. Set `--workdir` to relocate the work directory.
+
+**I interrupted a long translation. Do I start over?**
+No. Every finished block is in the cache (`.cache/translation/translations.jsonl` by default, `[translate] cache_dir` to move it), keyed by text + target language + model file. Re-run the same command and cached blocks are reused. To force a clean re-translation: delete the cache file/dir, or point `cache_dir` elsewhere. Note the key includes the model *filename*, so switching models intentionally re-translates.
+
+**How long does a book take?**
+Rough guide on the tested machine: conversion seconds (Calibre/Pandoc) to ~7 min (Docling); translation ~100 tok/s with 4 parallel slots (≈20 min for a 70k-word book, less on cache resume); OCR ~4–8 s/page. Two knobs, often confused: `[model] parallel` = server slots (VRAM-bound), `[translate] workers` = client threads (keep ≤ slots). Raising only one of them does nothing.
+
+### Troubleshooting (symptom → cause → exact fix)
+
+| Symptom in log/output | Cause | Fix |
+|---|---|---|
+| `GGUF non trovato: …` | `model_path` points at a missing file | `ls` the path; run `./scripts/setup.sh` (downloads to `~/llm/models`), or correct `[model] model_path` / `--model-path` |
+| `endpoint … non raggiungibile` | Nothing listening there, or wrong port | Check with `curl http://127.0.0.1:8091/health`; start your server (see endpoint example above) or remove `endpoint` and set `model_path` instead |
+| `llama-server terminato subito` | Server crashed at startup | Read `llama-server.log` (or `llama-server-ocr.log`) in the current directory. Usual causes: out of VRAM → lower `[model] parallel`/`context_per_slot`; wrong architecture in build → update llama.cpp |
+| `tool 'pandoc' non trovato` (same for `ebook-convert`) | Not in `PATH` | Install it, or set `[tools] pandoc = "/full/path/pandoc"` resp. `ebook_convert = "/full/path/ebook-convert"` |
+| `epubcheck: non eseguito` in QA report | No epubcheck jar / Java found | Not fatal (conversion still validated by link/image checks). To enable: download [EPUBCheck](https://github.com/w3c/epubcheck), run `java -jar`, set `[tools] epubcheck_jar = "/path/epubcheck.jar"` or `E2E_EPUBCHECK_JAR` |
+| `[translate] saltata: documento gia' in 'en'` but you wanted a translation | Same-language skip: detected source == target | Use `--to <other>` or `--force-translate`. If detection itself is wrong, declare `--from-lang <code>` |
+| Scanned PDF comes out as garbage with default engine | Calibre/Docling read the (bad/absent) embedded text layer | Re-run with `--pdf-engine ocr` and OCR paths configured; trial with `--ocr-max-pages 5` first |
+| QA report lists broken links / epubcheck errors | Often pre-existing in the source file | Open `<output>.qa.md` for the list; run `--check-only` on the *source* EPUB to see if it already failed there. `--strict` makes the CLI exit with code 2 on QA errors (for scripts/agents) |
+| Translation seems to restart from zero every run | Cache misses: different model filename, target language, or deleted cache | Keep the same `model_path` name and `cache_dir`; check the `[cache] hit=/miss=` log line |
+| Port already in use / leftover server hogging VRAM | A previous run's server still alive (e.g. killed CLI) | The CLI picks a free port automatically; to clean up strays: `pkill -f llama-server` (check `pgrep -af llama-server` first — don't kill servers you use for other things) |
 
 **Where are my books/models? Are they in git?**
-No. Inputs, outputs, and weights live outside the repo (`*.pdf`, `*.epub`, `*.gguf` are git-ignored). The repository contains code and documentation only.
+No. Inputs, outputs, and weights live outside the repo (`*.pdf`, `*.epub`, `*.gguf` are git-ignored). The repository contains code and documentation only — never commit converted books.
 
 ---
 
