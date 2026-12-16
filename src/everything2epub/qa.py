@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from .config import Settings
-from .epubdoc import MEDIA_EXTS, EpubBook, _parse_xml, localname
+from .epubdoc import MEDIA_EXTS, OPF_NS, EpubBook, _parse_xml, localname
 
 
 def _sha(b: bytes) -> str:
@@ -128,6 +128,103 @@ def check_images(before: Path | None, after: Path) -> dict:
     return result
 
 
+def find_cover_entry(book: EpubBook) -> str | None:
+    """Entry ZIP della copertina: manifest `cover-image`, guide EPUB2, o nome file.
+
+    Ordine: (1) item con `properties="cover-image"`; (2) `<reference
+    type="cover">` della guida OPF → prima `<img>` di quel documento
+    (caso Calibre/MOBI: `images/calibre_cover.jpg` via `titlepage.xhtml`);
+    (3) file il cui nome contiene "cover" con estensione media.
+    """
+    import posixpath
+    from urllib.parse import unquote, urlsplit
+
+    for item in book.manifest.values():
+        if "cover-image" in item.get("properties", ""):
+            resolved = book.resolve(item["href"])
+            if resolved in book.by_name:
+                return resolved
+    guide = book.opf_tree_root.find(f"{{{OPF_NS}}}guide")
+    if guide is not None:
+        for ref in guide.iter(f"{{{OPF_NS}}}reference"):
+            if ref.get("type") == "cover" and ref.get("href"):
+                doc_path = book.resolve(urlsplit(ref.get("href")).path)
+                if doc_path in book.by_name:
+                    try:
+                        doc_root = _parse_xml(book.by_name[doc_path])
+                    except Exception:
+                        continue
+                    for el in doc_root.iter():
+                        if localname(el.tag) == "img":
+                            src = el.get("src") or el.get(
+                                "{http://www.w3.org/1999/xlink}href"
+                            )
+                            if src and not src.startswith(("http://", "https://", "data:")):
+                                base = posixpath.dirname(doc_path)
+                                resolved = posixpath.normpath(
+                                    posixpath.join(base, unquote(urlsplit(src).path))
+                                ) if base else unquote(urlsplit(src).path)
+                                if resolved in book.by_name:
+                                    return resolved
+                    break
+    for name in book.by_name:
+        low = Path(name).name.lower()
+        if "cover" in low and Path(name).suffix.lower() in MEDIA_EXTS:
+            return name
+    return None
+
+
+def check_cover(intermediate: Path | None, final: Path) -> dict:
+    """Verifica che la copertina sopravviva identica alla traduzione.
+
+    Parameters
+    ----------
+    intermediate : Path or None
+        EPUB pre-traduzione (None = confronto non disponibile).
+    final : Path
+        EPUB finale.
+
+    Returns
+    -------
+    dict
+        `found` (cover presente nel finale), `entry`, `identical`
+        (True/False/None se non confrontabile), `detail`.
+    """
+    result: dict = {"found": False, "entry": None, "identical": None, "detail": ""}
+    try:
+        final_book = EpubBook(Path(final))
+    except Exception as exc:
+        result["detail"] = f"finale illeggibile: {exc}"
+        return result
+    entry = find_cover_entry(final_book)
+    if entry is None:
+        result["detail"] = "nessuna copertina nel finale"
+        return result
+    result["found"] = True
+    result["entry"] = entry
+    result["final_sha256"] = _sha(final_book.by_name[entry])
+    if intermediate and Path(intermediate).resolve() != Path(final).resolve():
+        try:
+            inter_book = EpubBook(Path(intermediate))
+        except Exception:
+            inter_book = None
+        if inter_book is not None:
+            inter_entry = find_cover_entry(inter_book)
+            if inter_entry is not None:
+                same = inter_book.by_name[inter_entry] == final_book.by_name[entry]
+                result["identical"] = same
+                result["intermediate_entry"] = inter_entry
+                result["detail"] = (
+                    "copertina byte-identica all'intermedio" if same
+                    else "ATTENZIONE: copertina cambiata nella traduzione"
+                )
+            else:
+                result["detail"] = "intermedio senza copertina (aggiunta solo nel finale?)"
+    else:
+        result["detail"] = "copertina presente (confronto non disponibile)"
+    return result
+
+
 def _word_count(book: EpubBook) -> int:
     total = 0
     for path in book.spine_docs():
@@ -202,6 +299,7 @@ def run_qa(
     report["checks"]["links"] = links
     images = check_images(intermediate, final)
     report["checks"]["images"] = images
+    report["checks"]["cover"] = check_cover(intermediate, final)
     report["checks"]["words"] = {"final": _word_count(book)}
     if intermediate and Path(intermediate) != final:
         report["checks"]["words"]["intermediate"] = _word_count(EpubBook(Path(intermediate)))
@@ -219,6 +317,9 @@ def run_qa(
         errors.append("immagini non byte-identiche rispetto all'intermedio")
     if images.get("empty_files"):
         errors.append(f"{len(images['empty_files'])} file immagine vuoti")
+    cover = report["checks"].get("cover", {})
+    if cover.get("identical") is False:
+        errors.append("copertina modificata durante la traduzione")
     ec = report["checks"].get("epubcheck")
     if ec and ec.get("ran") and not ec.get("ok"):
         errors.append("epubcheck riporta errori")
@@ -260,6 +361,12 @@ def write_report(report: dict, final: Path) -> tuple[Path, Path]:
         f"- Immagini nel finale: {imgs.get('count')} "
         f"(confronto byte-identico con intermedio: {imgs.get('detail') or 'non disponibile'})"
     )
+    cover = c.get("cover", {})
+    if cover:
+        lines.append(
+            f"- Copertina: {'presente (' + str(cover.get('entry')) + ')' if cover.get('found') else 'ASSENTE'}"
+            + (f" — {cover.get('detail')}" if cover.get("detail") else "")
+        )
     ec = c.get("epubcheck")
     if ec:
         if ec.get("ran"):

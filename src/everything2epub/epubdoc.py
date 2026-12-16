@@ -462,6 +462,11 @@ class EpubBook:
         xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
         if self.opf_tree_root.get(xml_lang) is not None:
             self.opf_tree_root.set(xml_lang, code)
+        # EPUB 2 non ammette l'attributo `prefix` (introdotto in 3.0): epubcheck
+        # RSC-005 su molti EPUB2 da Gutenberg/IA. Rimuovilo solo per version="2.*".
+        version = self.opf_tree_root.get("version") or ""
+        if version.startswith("2") and self.opf_tree_root.get("prefix") is not None:
+            del self.opf_tree_root.attrib["prefix"]
 
     def serialize_opf(self) -> bytes:
         return _serialize(self.opf_tree_root, None)

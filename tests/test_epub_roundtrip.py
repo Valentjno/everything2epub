@@ -134,6 +134,23 @@ def test_translate_epub_end_to_end(tmp_path):
     assert 'xml:lang="C"' not in opf
 
 
+def test_cover_survives_translation(tmp_path):
+    """La copertina non deve perdersi ne' cambiare durante la traduzione."""
+    from everything2epub.qa import check_cover
+
+    src = tmp_path / "in.epub"
+    build_epub(src)
+    cover_bytes = b"\xff\xd8\xff\xe0" + b"the-real-cover" * 10 + b"\xff\xd9"
+    with zipfile.ZipFile(src, "a") as z:
+        z.writestr("OEBPS/cover.jpg", cover_bytes)
+    dst = tmp_path / "out.epub"
+    translate_epub(src, dst, FakeTranslator(), target_code="it", log=lambda *a: None)
+    result = check_cover(src, dst)
+    assert result["found"] is True
+    assert result["identical"] is True
+    assert EpubBook(dst).by_name["OEBPS/cover.jpg"] == cover_bytes
+
+
 def test_add_cover_when_missing(tmp_path):
     """EPUB senza cover (es. da Pandoc/OCR): apply_pdf_cover la aggiunge
     con manifest+spine+guide coerenti."""

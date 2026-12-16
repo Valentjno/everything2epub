@@ -6,6 +6,31 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
 ## [Unreleased]
 
 ### Added
+- **Explicit cover QA check**: `check_cover` reports the cover entry, its SHA-256,
+  and whether it is byte-identical between intermediate and final EPUB (a changed
+  cover is now a QA error, not just an image-multiset difference). Cover lookup now
+  also follows the EPUB2 guide (`type="cover"` → first `<img>`), which finds Calibre
+  MOBI covers (`images/calibre_cover.jpg`) the old filename check missed — the same
+  finder is reused when replacing PDF covers in normalization.
+- **Full-format audit fixes** (MD/HTML/TXT/MOBI/ODT samples re-converted, outputs
+  read and compared): derived `dc:title` for Pandoc (was "UNTITLED"/missing —
+  epubcheck RSC-005) from docx core props / HTML `<title>` / first heading /
+  Gutenberg pattern / filename; TXT now goes through Pandoc's Markdown reader
+  (the `--from plain` format doesn't exist in Pandoc 3.x — it silently fell back
+  to Calibre) with preprocessing: chapter lines (`CHAPTER I`, `Part One`, …)
+  become headings (1 chapter → 39 on the test book) and end-of-line hyphenation
+  is rejoined; `--resource-path` added so relative images resolve from the
+  source file's directory; ODT now uses Pandoc's native reader first (Calibre
+  fallback), which fixed its broken NCX/anchors in one go.
+- **Generated-EPUB repair stage** (non-EPUB inputs): `<blockquote>` inline
+  content wrapped in `<p>` (Calibre/MOBI output failed epubcheck RSC-005);
+  broken internal links repaired (missing-file links unwrapped keeping text,
+  GitHub-vs-Pandoc slug mismatches recalibrated to the real heading id,
+  missing local images removed keeping alt text); legacy `toc.ncx` repaired
+  (broken navPoints removed, `playOrder` renumbered); empty TOC anchors
+  removed; EPUB2 `prefix` attribute dropped in `set_language` (invalid in 2.x).
+  After these fixes MD/TXT/MOBI/ODT/HTML samples all pass epubcheck with
+  0 broken links (previously: MD 14+5 broken, MOBI blockquote errors, ODT NCX errors).
 - **Automatic scan detection** (`pdf_engine = "auto"`, now the default): without
   any model, poppler evidence (text-layer chars/page, full-page image coverage
   corrected by declared ppi, fonts/page) classifies the PDF; scans go to the OCR
