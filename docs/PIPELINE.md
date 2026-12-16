@@ -107,6 +107,42 @@ i marker fissi al loro posto (qualità locale inferiore, struttura sempre
 intatta) e lo segnala nel report QA (`blocks_fallback`). Blocchi lunghi
 (>3000 caratteri) vengono spezzati a fine frase solo a profondità marker 0.
 
+### Span presentazionali e maiuscolo tipografico (caso Brook, misurato)
+
+Nel PDF di Brook la frase d'apertura è `I <span>CAN </span>take any empty
+space…` (enfasi tipografica a corpo maggiore). Tre effetti a cascata, tutti
+riprodotti e misurati sul modello:
+
+1. marker su un frammento corto/maiuscolo (`⟦1⟧CAN⟦/1⟧`) → il modello lo
+   lascia non tradotto (lo tratta da sigla) e coniuga male il resto;
+2. con quel marker innesca l'eco delle istruzioni sui delimitatori in tutti
+   i tentativi → fallback a segmenti;
+3. nel fallback "CAN" tradotto da solo → `PUO'`, e "take" → "Prendi"
+   (imperativo, senza il soggetto modale).
+
+Fix in due parti (`epubdoc.py`):
+
+- gli `<span>` puramente presentazionali (niente id/`epub:type`/`lang`) sono
+  **trasparenti**: sfondati nel testo in linearizzazione — la frase resta
+  contigua e traduciamo col contesto grammaticale — e reinseriti dopo con
+  mappa proporzionale sorgente→traduzione sulle parole. Gli elementi
+  semantici (`<a>`, `<em>`, `<sup>`…) restano protetti dai marker.
+- il **maiuscolo tipografico** viene normalizzato a minuscolo nell'input al
+  modello (`normalize_caps_for_mt`, con lista eccezioni per acronimi comuni):
+  "I CAN take" → attese instabili ("POTONO/POTOSO/POTOREI"), "I can take" →
+  stabile e corretto in tutti i tentativi; gli acronimi veri (BBC/USA) il
+  modello li rigenera dal contesto anche minuscoli (misurato).
+
+Risultato sul blocco Brook: *"Posso prendere qualsiasi spazio vuoto e
+chiamarlo un palco nudo."* — e i fallback sul campione da 60 blocchi
+scendono da 2 a 1.
+
+Residuo noto: se il fallback a segmenti scatta per un frammento semantico
+corto (es. `<em>can</em>`), il segmento resta tradotto senza contesto
+verbale. Mitigazione futura possibile: tradurre la frase intera "appiattita"
+e riallineare i segmenti per proporzione — non necessaria nei campioni
+attuali (i marker semantici corti, es. `<i>objective</i>`, si traducono bene).
+
 ## QA finale (sempre, non opzionale)
 
 `run_qa` confronta intermedio e finale e produce `<nome>.qa.md/.json`:

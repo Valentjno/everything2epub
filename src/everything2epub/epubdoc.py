@@ -83,6 +83,11 @@ def markers_ok(source_marked: str, translated: str) -> bool:
 class Templates:
     elements: dict[int, object] = field(default_factory=dict)  # id -> elemento clonato senza figli
     voids: set[int] = field(default_factory=set)
+    # <span> presentazionali "trasparenti": sfondati nel testo durante la
+    # traduzione (un marker su un frammento corto — es. <span>CAN</span> in
+    # Brook — fa lasciare la parola non tradotta o innesca l'eco delle
+    # istruzioni). Vengono reinseriti dopo, mappando le parole in proporzione.
+    transparents: list[dict] = field(default_factory=list)  # {element, start, end} in indici-parola
 
 
 def _clone_shell(elem):
@@ -94,18 +99,45 @@ def _clone_shell(elem):
     return clone
 
 
+def _words(s: str) -> list:
+    return re.findall(r"\S+", s or "")
+
+
+def _is_transparent_span(elem) -> bool:
+    """<span> puramente presentazionale (nessun id/tipo/lingua semantica)."""
+    if localname(elem.tag) != "span":
+        return False
+    if elem.get("id"):
+        return False
+    for attr in (
+        "{http://www.idpf.org/2007/ops}type",
+        "{http://www.w3.org/XML/1998/namespace}lang",
+        "lang",
+        "dir",
+        "role",
+    ):
+        if elem.get(attr):
+            return False
+    return True
+
+
 def linearize(block) -> tuple[str, Templates]:
     tpl = Templates()
     parts: list[str] = []
     counter = [0]
+    word_count = [0]
 
     def next_id() -> int:
         counter[0] += 1
         return counter[0]
 
+    def emit(text: str) -> None:
+        if text:
+            parts.append(text)
+            word_count[0] += len(_words(text))
+
     def walk(node) -> None:
-        if node.text:
-            parts.append(node.text)
+        emit(node.text or "")
         for child in node:
             tag = localname(child.tag)
             if not isinstance(child.tag, str):  # commenti / PI: trattali come vuoti opachi
@@ -118,6 +150,17 @@ def linearize(block) -> tuple[str, Templates]:
                 tpl.elements[i] = _clone_shell(child)
                 tpl.voids.add(i)
                 parts.append(f"⟦{i}⟧⟦/{i}⟧")
+            elif _is_transparent_span(child):
+                # niente marker: il testo resta contiguo nella frase e viene
+                # tradotto col suo contesto grammaticale. Lo span viene
+                # reinserito in build_from_marked per mappa proporzionale.
+                start = word_count[0]
+                walk(child)
+                end = word_count[0]
+                if end > start:
+                    tpl.transparents.append(
+                        {"element": _clone_shell(child), "start": start, "end": end}
+                    )
             elif tag in INLINE_TAGS:
                 i = next_id()
                 tpl.elements[i] = _clone_shell(child)
@@ -129,11 +172,55 @@ def linearize(block) -> tuple[str, Templates]:
                 # senza marker; la ricostruzione lo ripiega nel padre. Per i
                 # blocchi foglia scelti questo ramo non dovrebbe accadere.
                 walk(child)
-            if child.tail:
-                parts.append(child.tail)
+            emit(child.tail or "")
 
     walk(block)
     return "".join(parts), tpl
+
+
+def _wrap_words(holder, shell, ta: int, tb: int) -> bool:
+    """Avvolge le parole [ta, tb) di holder in un clone di shell.
+
+    Riesce solo se l'intervallo cade interamente in un singolo nodo di testo
+    (altrimenti lo span attraversa elementi semantici: lo lasciamo sfondato,
+    perdendo solo la classe stilistica, mai il testo)."""
+    nodes = []  # (kind, owner, parent, text)
+    for elem in holder.iter():
+        if elem.text:
+            nodes.append(("text", elem, elem, elem.text))
+        for child in elem:
+            if child.tail:
+                nodes.append(("tail", child, elem, child.tail))
+    cumulative = 0
+    for kind, owner, parent, text in nodes:
+        words = list(re.finditer(r"\S+", text))
+        start, end = cumulative, cumulative + len(words)
+        cumulative = end
+        if start <= ta and tb <= end and words:
+            local_start = words[ta - start].start()
+            local_end = words[tb - start - 1].end()
+            before, mid, after = text[:local_start], text[local_start:local_end], text[local_end:]
+            clone = _clone_shell(shell)
+            clone.text = mid
+            clone.tail = after or None
+            if kind == "text":
+                owner.text = before or None
+                owner.insert(0, clone)
+            else:
+                owner.tail = before or None
+                parent.insert(list(parent).index(owner) + 1, clone)
+            return True
+    return False
+
+
+def _apply_transparents(holder, tpl: Templates, src_words: int, dst_words: int) -> None:
+    # dal piu' corto al piu' lungo: gli interni si inseriscono prima
+    for t in sorted(tpl.transparents, key=lambda x: x["end"] - x["start"]):
+        ta = round(t["start"] * dst_words / src_words)
+        tb = max(ta + 1, round(t["end"] * dst_words / src_words))
+        tb = min(tb, dst_words)
+        if ta < tb:
+            _wrap_words(holder, t["element"], ta, tb)
 
 
 def build_from_marked(block, marked: str, tpl: Templates):
@@ -182,6 +269,12 @@ def build_from_marked(block, marked: str, tpl: Templates):
         raise ValueError("markup non bilanciato dopo la traduzione")
     if pending_void_close is not None:
         raise ValueError("marker vuoto non chiuso")
+    # reinserisce gli <span> presentazionali sfondati in linearize
+    if tpl.transparents:
+        src_words = len(_words("".join(block.itertext())))
+        dst_words = len(_words("".join(holder.itertext())))
+        if src_words and dst_words:
+            _apply_transparents(holder, tpl, src_words, dst_words)
     # sostituisce i figli preservando attributi del blocco originale
     block.text = holder.text
     for child in list(block):
@@ -370,6 +463,32 @@ def select_blocks(root) -> list:
     return blocks
 
 
+_KEEP_CAPS = {
+    "USA", "UK", "BBC", "NASA", "FBI", "CIA", "NATO", "HTML", "PDF",
+    "ISBN", "AM", "PM", "TV", "GPS", "USB", "OK",
+}
+_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def normalize_caps_for_mt(text: str) -> str:
+    """Minuscolizza le parole TUTTE MAIUSCOLE (>=3 lettere) prima della traduzione.
+
+    Nel Brook stampato l'enfasi tipografica e' in maiuscolo ("I CAN take…"):
+    Hy-MT3 con "CAN" maiuscolo ha output instabile ("POTONO", "POTOREI",
+    "POTOSO" al posto di "posso/pre­ndere"), con "can" e' stabile.
+    Gli acronimi veri si rigenerano dal contesto (misurato: "bbc/usa" ->
+    "BBC/USA"), e i piu' comuni sono comunque in _KEEP_CAPS. Il conteggio
+    parole non cambia, quindi validazioni e ricostruzione restano valide.
+    """
+    def repl(m: re.Match) -> str:
+        tok = m.group(0)
+        if len(tok) >= 3 and tok.isupper() and tok not in _KEEP_CAPS:
+            return tok.lower()
+        return tok
+
+    return _WORD_RE.sub(repl, text)
+
+
 def _plain_text(marked: str) -> str:
     return MARKER_RE.sub("", marked)
 
@@ -431,18 +550,19 @@ def translate_epub(
                     return "".join(out_pieces), True
             return "".join(out_pieces), False
 
+        mt_text = normalize_caps_for_mt(marked)
         last_err = None
         for attempt in range(attempts):
             try:
-                out = translator.translate(marked, delimiters=has_markers, attempt=attempt)
+                out = translator.translate(mt_text, delimiters=has_markers, attempt=attempt)
             except Exception as exc:  # rete/server: riprova poi fallback
                 last_err = exc
                 continue
             if not out.strip():
                 continue
-            if has_markers and not markers_ok(marked, out):
+            if has_markers and not markers_ok(mt_text, out):
                 continue
-            if not _sane_ratio(_plain_text(marked), _plain_text(out)):
+            if not _sane_ratio(_plain_text(mt_text), _plain_text(out)):
                 continue
             if has_instruction_leak(_plain_text(out)):
                 continue
@@ -452,7 +572,9 @@ def translate_epub(
             backoff = 0
             for a in range(2):
                 try:
-                    return translator.translate(seg, delimiters=False, attempt=10 + a)
+                    return translator.translate(
+                        normalize_caps_for_mt(seg), delimiters=False, attempt=10 + a
+                    )
                 except Exception as exc2:
                     backoff = exc2
             raise RuntimeError(f"fallback fallito: {backoff}")

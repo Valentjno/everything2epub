@@ -11,6 +11,7 @@ from everything2epub.epubdoc import (
     build_from_marked,
     linearize,
     markers_ok,
+    normalize_caps_for_mt,
     split_long_marked,
 )
 
@@ -40,6 +41,48 @@ def test_roundtrip_preserves_inline_and_void():
     assert "<br" in out
     assert "<em>bersaglio</em>" in out
     assert "⟦" not in out
+
+
+def test_transparent_span_not_marker_protected():
+    """Caso Brook: 'I <span>CAN</span> take…' — lo span presentazionale non deve
+    diventare un marker (il modello lascerebbe CAN non tradotto o tradurrebbe
+    il frammento isolato). Resta nel testo, poi viene reinserito."""
+    p = parse('I <span class="big">CAN </span>take any empty space and call it a bare stage.')
+    marked, tpl = linearize(p)
+    assert "⟦" not in marked
+    assert "CAN" in marked
+    assert len(tpl.transparents) == 1
+    fake = "Posso prendere qualsiasi spazio vuoto e chiamarlo un palco nudo."
+    build_from_marked(p, fake, tpl)
+    out = etree.tostring(p, encoding="unicode")
+    assert "CAN" not in out
+    assert " ".join(p.itertext()).split() == fake.split()
+    # lo span reinserito avvolge circa la parola corrispondente a CAN
+    assert 'class="big"' in out
+    span_text = "".join(p[0].itertext()) if len(p) else ""
+    assert span_text.lower() in ("posso", "prendere")
+
+
+def test_transparent_span_with_link_inside():
+    """Span che contiene un link: il link resta protetto da marker, lo span
+    viene sfondato senza perdere testo."""
+    p = parse('See <span class="x"><a href="#n">the note</a></span> now.')
+    marked, tpl = linearize(p)
+    assert "⟦1⟧the note⟦/1⟧" in marked
+    fake = marked.replace("the note", "la nota").replace("now", "ora")
+    build_from_marked(p, fake, tpl)
+    out = etree.tostring(p, encoding="unicode")
+    assert 'href="#n"' in out and "la nota" in out and "ora" in out
+
+
+def test_normalize_caps_for_mt():
+    # enfasi tipografica in maiuscolo -> minuscolo per il modello
+    assert normalize_caps_for_mt("I CAN take THE Deadly Theatre") == "I can take the Deadly Theatre"
+    # acronimi comuni preservati, parole normali intatte
+    assert normalize_caps_for_mt("The BBC is in the USA, OK?") == "The BBC is in the USA, OK?"
+    assert normalize_caps_for_mt("No change here.") == "No change here."
+    # i marker non sono alterati
+    assert "⟦1⟧can⟦/1⟧" in normalize_caps_for_mt("⟦1⟧CAN⟦/1⟧")
 
 
 def test_nested_inline():
