@@ -351,7 +351,23 @@ def _normalize_to_epub_impl(
         return out_epub
 
     if fmt == "pdf":
-        engine = (settings.pdf_engine or "calibre").lower()
+        engine = (settings.pdf_engine or "auto").lower()
+        if engine == "auto":
+            from .ocr import detect_scanned_pdf
+
+            scanned, _ev = detect_scanned_pdf(src, log=log)
+            ocr_ready = bool(settings.ocr_endpoint or settings.ocr_model_path)
+            if scanned and ocr_ready:
+                engine = "ocr"
+                log("[normalize] PDF scansionato rilevato: uso il motore OCR")
+            elif scanned:
+                engine = "calibre"
+                log(
+                    "[normalize] PDF scansionato rilevato ma OCR non configurato "
+                    "(imposta ocr_model_path/ocr_endpoint): uso Calibre"
+                )
+            else:
+                engine = "calibre"
         if engine == "docling":
             _docling_convert(src, out_epub, settings, workdir, log=log)
         elif engine == "ocr":

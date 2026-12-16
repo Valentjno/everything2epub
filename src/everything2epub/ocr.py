@@ -153,6 +153,123 @@ def ocr_image(endpoint: str, image_path: Path, timeout: float = 900.0) -> str:
     return text.strip()
 
 
+def decide_scanned(avg_chars: float, coverages: list[float], fonts_per_page: list[int]) -> bool:
+    """Decide se un PDF e' una scansione, solo da evidenze strutturali.
+
+    Parameters
+    ----------
+    avg_chars : float
+        Caratteri di text layer per pagina (media sul campione).
+    coverages : list of float
+        Per pagina campionata, frazione massima dell'area coperta da una
+        singola immagine embedded (0..1+).
+    fonts_per_page : list of int
+        Font per pagina campionata.
+
+    Returns
+    -------
+    bool
+        True se la maggioranza delle pagine campionate e' un'immagine a
+        pagina intera (produzione tipica da scansione, anche con OCR layer
+        nascosto), oppure se il testo e' quasi assente e non ci sono font.
+    """
+    if coverages:
+        full = sum(1 for c in coverages if c >= 0.85)
+        if full >= (len(coverages) + 1) // 2 and full >= 1:
+            return True
+    fonts_zero = fonts_per_page and (
+        sum(1 for f in fonts_per_page if f == 0) >= (len(fonts_per_page) + 1) // 2
+    )
+    return bool(avg_chars < 100 and fonts_zero)
+
+
+def detect_scanned_pdf(pdf_path: Path, log=print) -> tuple[bool, dict]:
+    """Campiona il PDF con poppler e decide se e' una scansione.
+
+    Nessun modello: usa `pdfinfo` (pagine/dimensioni), `pdftotext`
+    (caratteri di text layer), `pdfimages -list` (copertura immagini
+    corretta per i ppi dichiarati) e `pdffonts`.
+
+    Parameters
+    ----------
+    pdf_path : Path
+        PDF da classificare.
+    log : callable
+        Callback di logging.
+
+    Returns
+    -------
+    (scanned, evidence) : tuple of (bool, dict)
+        `evidence` riporta pagine, caratteri medi, coperture e font campionati;
+        in caso di poppler assente `scanned=False` con `evidence["error"]`.
+    """
+    if not (shutil.which("pdfinfo") and shutil.which("pdftotext") and shutil.which("pdfimages")):
+        log("[ocr] poppler-utils non trovato: rilevamento scansione non disponibile")
+        return False, {"error": "poppler-utils missing"}
+    info = subprocess.run([shutil.which("pdfinfo"), str(pdf_path)], capture_output=True, text=True)
+    pages = 0
+    page_w = page_h = 0.0
+    for line in info.stdout.splitlines():
+        if line.startswith("Pages:"):
+            pages = int(line.split(":", 1)[1].strip() or 0)
+        elif line.startswith("Page size:"):
+            m = re.search(r"([\d.]+) x ([\d.]+) pts", line)
+            if m:
+                page_w, page_h = float(m.group(1)), float(m.group(2))
+    if pages <= 0 or not page_w:
+        return False, {"error": "pdfinfo failed"}
+    mid = max(1, pages // 2)
+    sample = sorted({p for p in (1, 2, mid, pages) if 1 <= p <= pages})
+    chars: list[float] = []
+    coverages: list[float] = []
+    fonts: list[int] = []
+    page_area = page_w * page_h
+    for p in sample:
+        txt = subprocess.run(
+            [shutil.which("pdftotext"), "-f", str(p), "-l", str(p), str(pdf_path), "-"],
+            capture_output=True, text=True,
+        )
+        chars.append(float(len(txt.stdout.strip())))
+        lst = subprocess.run(
+            [shutil.which("pdfimages"), "-list", "-f", str(p), "-l", str(p), str(pdf_path)],
+            capture_output=True, text=True,
+        )
+        best = 0.0
+        for line in lst.stdout.splitlines():
+            parts = line.split()
+            # colonne: page num type width height color comp bpc enc interp object ID x-ppi y-ppi size ratio
+            if len(parts) < 14 or parts[2] != "image":
+                continue
+            try:
+                w_px, h_px = float(parts[3]), float(parts[4])
+                x_ppi, y_ppi = float(parts[12]), float(parts[13])
+            except (ValueError, IndexError):
+                continue
+            if x_ppi > 0 and y_ppi > 0:
+                area = (w_px / x_ppi * 72) * (h_px / y_ppi * 72)
+                best = max(best, area / page_area if page_area else 0.0)
+        coverages.append(round(best, 3))
+        fnt = subprocess.run(
+            [shutil.which("pdffonts"), "-f", str(p), "-l", str(p), str(pdf_path)],
+            capture_output=True, text=True,
+        )
+        font_lines = [l for l in fnt.stdout.splitlines() if l.strip() and not l.startswith("name") and set(l.strip()) != {"-"}]
+        fonts.append(len(font_lines))
+    avg_chars = sum(chars) / len(chars) if chars else 0.0
+    evidence = {
+        "pages": pages, "sample_pages": sample,
+        "avg_text_chars_per_page": round(avg_chars),
+        "image_coverage": coverages, "fonts_per_page": fonts,
+    }
+    scanned = decide_scanned(avg_chars, coverages, fonts)
+    log(
+        f"[ocr] scansione? {scanned} "
+        f"(pagine={pages}, caratteri/pag.~{avg_chars:.0f}, "
+        f"copertura={coverages}, font/pag={fonts})"
+    )
+    return scanned, evidence
+
+
 def render_pages(pdf_path: Path, pages_dir: Path, dpi: int, max_pages: int, log=print) -> list[Path]:
     pdftoppm = shutil.which("pdftoppm")
     if not pdftoppm:

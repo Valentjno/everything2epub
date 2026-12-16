@@ -8,8 +8,24 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from everything2epub.ocr import (
     _heuristic_figure_boxes_px,
     clean_pages,
+    decide_scanned,
     pages_to_markdown,
 )
+
+
+def test_decide_scanned():
+    # libro born-digital: testo pieno, solo la copertina e' un'immagine
+    assert decide_scanned(2200, [0.29, 0.0, 0.0, 0.0], [3, 3, 3, 3]) is False
+    # scansione vera: immagini a pagina intera ovunque (anche con OCR layer)
+    assert decide_scanned(1800, [0.86, 0.9, 0.88], [1, 1, 1]) is True
+    # solo-immagine senza text layer ne' font
+    assert decide_scanned(0, [0.95, 0.92], [0, 0]) is True
+    # testo quasi assente ma con font veri: e' un documento born-digital rado
+    assert decide_scanned(50, [0.0, 0.0], [2, 2]) is False
+    # testo quasi assente, nessun font, nessuna immagine a pagina intera
+    assert decide_scanned(50, [0.0, 0.0], [0, 0]) is True
+    # una sola pagina campionata a copertura piena (libro di una pagina)
+    assert decide_scanned(10, [1.0], [0]) is True
 
 
 def test_clean_pages_removes_running_headers_and_pagenums():

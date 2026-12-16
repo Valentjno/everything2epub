@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Setup everything2epub su una macchina con GPU NVIDIA (testata su RTX 3060 6GB).
 # - crea .venv e installa il pacchetto (lxml runtime + pillow per i ritagli OCR)
-# - scarica Hy-MT3-1.8B Q8_0 ufficiale (migliore quant del 1.8B; EOS gia' corretto,
-#   la patch EOS resta un no-op di sicurezza) e PaddleOCR-VL-1.8 per l'OCR
-# - opzionale DOWNLOAD_7B_IQ2=1: scarica anche Hy-MT3-7B IQ2 (profilo qualita')
+# - scarica Hy-MT3-7B IQ2 (default migliore) + Hy-MT3-1.8B Q8_0 (fallback) e
+#   PaddleOCR-VL-1.8 per l'OCR. SKIP_7B=1 per non scaricare il 7B (3.7 GB).
 # - verifica pandoc / Calibre / epubcheck / llama-server (solo report)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,8 +33,8 @@ fi
 MODEL_18_HINT="$MODEL_18"
 [ -f "${MODEL_18%.gguf}.eosfix.gguf" ] && MODEL_18_HINT="${MODEL_18%.gguf}.eosfix.gguf"
 
-if [ "${DOWNLOAD_7B_IQ2:-}" = "1" ] && [ ! -f "$MODELS_DIR/Hy-MT3-7B-IQ2.gguf" ]; then
-  echo "[setup] scarico Hy-MT3-7B IQ2 ufficiale (profilo qualita', ~3.7 GB) ..."
+if [ "${SKIP_7B:-}" != "1" ] && [ "${DOWNLOAD_7B_IQ2:-1}" != "0" ] && [ ! -f "$MODELS_DIR/Hy-MT3-7B-IQ2.gguf" ]; then
+  echo "[setup] scarico Hy-MT3-7B IQ2 ufficiale (modello migliore, ~3.7 GB) ..."
   curl -L --fail -o "$MODELS_DIR/Hy-MT3-7B-IQ2.gguf" \
     "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-IQ2.gguf"
 fi

@@ -84,11 +84,15 @@ spill CPU: prompt-eval a 18 tok/s). Con `-c 4096 -np 1` il prompt-eval sale
 a 179 tok/s e la generazione resta ~19 tok/s single-stream (limite di
 larghezza di banda/kernel IQ2 per `hunyuan-dense`).
 
-**Default: 1.8B Q8_0** per velocità (libro ~20 min). **Profilo qualità:
-7B-IQ2** (`parallel=1`, `context_per_slot=4096`, `workers=1`): ~3–5× più
-lento (~1 h/libro) ma è il modello migliore che entra nel PC. Spot-check
-qualitativi EN→IT/FR→IT: nessuna differenza drammatica sui singoli campioni,
-ma il gap aggregato del paper (~7 punti) è la misura affidabile.
+**Default: 7B-IQ2** (`parallel=1`, `context_per_slot=4096`, `workers=1`) —
+il modello migliore che entra nei 6 GB (~19 tok/s single-stream, ~1 h/libro).
+Se il server non parte (VRAM, file corrotto, build incompatibile) la CLI
+ripiega automaticamente su `fallback_model_path` (default nei config di
+setup: 1.8B-Q8_0, ~110 tok/s bench, libro ~20 min) e la chiave cache segue
+il modello effettivamente usato. Senza config, discovery in `~/llm/models/`
+nello stesso ordine. Spot-check qualitativi EN→IT/FR→IT: nessuna differenza
+drammatica sui singoli campioni, ma il gap aggregato del paper (~7 punti)
+è la misura affidabile.
 
 ### Il bug EOS nei GGUF 1.8B (importante!)
 
@@ -209,7 +213,19 @@ Exit code 2 con `--strict` se ci sono errori (utile in scripting/agenti).
   manifest `cover-image` + guide). Fallback senza JPEG embedded: render di
   pagina 1 con `pdftoppm`. La traduzione non tocca mai la cover (QA hash).
 
-## Motore OCR per PDF scansionati (`pdf_engine = "ocr"`)
+## Motore OCR per PDF scansionati (`pdf_engine = "ocr"`, default `"auto"`)
+
+Con `pdf_engine = "auto"` (default) la CLI classifica prima il PDF **senza
+modelli**, da sole evidenze strutturali via poppler (`detect_scanned_pdf` in
+`ocr.py`): campiona 4 pagine e combina caratteri di text layer per pagina,
+copertura massima da immagine embedded (corretta per i ppi dichiarati) e
+font per pagina. Regola: maggioranza di pagine con immagine a pagina intera
+(≥85% dell'area) → scansione (vale anche con OCR layer nascosto, es. i PDF
+di Internet Archive); testo quasi assente e nessun font → scansione.
+Verificato: Brook (born-digital, copertina 0.57 su una pagina) → Calibre;
+*Golden Farmer* 1833 (coperture 0.86–1.00) → OCR; pagina06 sintetica
+solo-immagine → OCR. Se è scansione ma l'OCR non è configurato, si ripiega
+su Calibre con warning esplicito.
 
 Per i PDF solo-immagine (nessun text layer utile) la pipeline aggiunge un
 quarto motore, ispirato concettualmente agli stage di pdf2epub-ai (layout →

@@ -26,6 +26,7 @@ class Settings:
     api_key: str = ""  # solo per endpoint remoti; preferisci env E2E_API_KEY
     model_name: str = ""  # campo "model" se il server lo richiede (cloud/vLLM)
     model_path: str = ""
+    fallback_model_path: str = ""  # se il primario non parte, si ripiega su questo
     llama_server: str = ""
     port: int = 8091
     parallel: int = 4
@@ -45,7 +46,7 @@ class Settings:
     ebook_convert: str = "ebook-convert"
     epubcheck_jar: str = ""
     java: str = "java"
-    pdf_engine: str = "calibre"  # calibre | docling | ocr
+    pdf_engine: str = "auto"  # auto (detect scansione) | calibre | docling | ocr
     docling_python: str = ""
     # OCR (PaddleOCR-VL via llama.cpp --mmproj)
     ocr_model_path: str = ""
@@ -71,6 +72,7 @@ class Settings:
             "API_KEY": "api_key",
             "MODEL_NAME": "model_name",
             "MODEL_PATH": "model_path",
+            "FALLBACK_MODEL_PATH": "fallback_model_path",
             "LLAMA_SERVER": "llama_server",
             "PORT": "port",
             "PARALLEL": "parallel",
@@ -129,6 +131,7 @@ _SECTION_MAP = {
         "api_key": "api_key",
         "model_name": "model_name",
         "model_path": "model_path",
+        "fallback_model_path": "fallback_model_path",
         "llama_server": "llama_server",
         "port": "port",
         "parallel": "parallel",

@@ -59,7 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", help="EPUB di uscita (default: <nome>.<lingua>.epub)")
     p.add_argument("--to", dest="target", help="lingua di destinazione (it, en, fr, ...)")
     p.add_argument("--from-lang", dest="source", help="lingua sorgente (auto se omessa)")
-    p.add_argument("--model-path", help="GGUF Hy-MT3 (avvia llama-server automaticamente)")
+    p.add_argument("--model-path", help="GGUF Hy-MT3 primario (avvia llama-server automaticamente)")
+    p.add_argument("--fallback-model-path", help="GGUF di ripiego se il primario non parte")
     p.add_argument("--endpoint", help="endpoint OpenAI-compatible gia' attivo, es. http://127.0.0.1:8091/v1")
     p.add_argument("--endpoint-flavor", choices=["auto", "llamacpp", "openai"],
                    help="auto: locale=llamacpp, remoto=openai (niente top_k/repeat_penalty)")
@@ -70,7 +71,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, help="richieste parallele")
     p.add_argument("--parallel", type=int, help="slot del server (solo se lo avviamo noi)")
     p.add_argument("--glossary", help="file glossario 'termine = traduzione'")
-    p.add_argument("--pdf-engine", choices=["calibre", "docling", "ocr"], help="motore PDF (ocr per scansioni)")
+    p.add_argument("--pdf-engine", choices=["auto", "calibre", "docling", "ocr"],
+                   help="motore PDF (auto: rileva scansioni e usa OCR se configurato)")
     p.add_argument("--ocr-model-path", help="GGUF PaddleOCR-VL (con --ocr-mmproj-path)")
     p.add_argument("--ocr-mmproj-path", help="mmproj PaddleOCR-VL")
     p.add_argument("--ocr-endpoint", help="endpoint llama.cpp OCR gia' attivo")
@@ -110,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         settings.source_language = args.source
     if args.model_path:
         settings.model_path = args.model_path
+    if args.fallback_model_path:
+        settings.fallback_model_path = args.fallback_model_path
     if args.endpoint:
         settings.endpoint = args.endpoint
     if args.endpoint_flavor:
@@ -218,6 +222,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif not args.no_translate:
             server = ensure_server(settings)
+            if server.model_name:
+                # la chiave cache deve riflettere il modello effettivamente usato
+                settings.model_tag = server.model_name
             glossary = Glossary(settings.glossary or None)
             if glossary.entries:
                 print(f"[model] glossario: {len(glossary.entries)} termini")

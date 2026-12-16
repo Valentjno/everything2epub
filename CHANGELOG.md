@@ -5,6 +5,23 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
 
 ## [Unreleased]
 
+### Added
+- **Automatic scan detection** (`pdf_engine = "auto"`, now the default): without
+  any model, poppler evidence (text-layer chars/page, full-page image coverage
+  corrected by declared ppi, fonts/page) classifies the PDF; scans go to the OCR
+  engine when configured, everything else to Calibre (with an explicit warning
+  when a scan is detected but OCR isn't configured). Verified live: Brook →
+  Calibre, Golden Farmer (1833 scan) → OCR, synthetic image-only page → OCR.
+- **Best-model default with automatic fallback**: the default profile now uses
+  Hy-MT3-7B-IQ2 (best quality fitting 6 GB per Tencent's benchmarks, ~19 tok/s
+  single-stream locally) and falls back to 1.8B-Q8_0 if the server fails to
+  start (`fallback_model_path` / `--fallback-model-path` / `E2E_FALLBACK_MODEL_PATH`;
+  discovery in `~/llm/models/` when unconfigured; cache key follows the model
+  actually used). Verified live with a corrupted primary GGUF.
+- **Model citations & benchmarks in the README**: full Hy-MT3 references
+  (arXiv:2611.27673, model cards, TransRubric), the paper's quantization table,
+  general-translation aggregates, and the 102-language summary.
+
 ### Changed
 - **Default target language is now English** (was Italian). The source language
   is auto-detected from the document (`langdetect.py`: stopword heuristic for

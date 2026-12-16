@@ -285,9 +285,16 @@ class Translator:
 
 
 class ServerHandle:
-    def __init__(self, proc: subprocess.Popen | None, endpoint: str):
+    def __init__(
+        self,
+        proc: subprocess.Popen | None,
+        endpoint: str,
+        model_name: str = "",
+    ):
         self.proc = proc
         self.endpoint = endpoint
+        # nome file del modello effettivamente servito (per la cache chiavi)
+        self.model_name = model_name
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
@@ -357,19 +364,68 @@ def ensure_server(settings: Settings, log=print) -> ServerHandle:
             ep += "/v1"
         if _health_ok(ep.removesuffix("/v1")) or Translator(ep, settings).ping():
             log(f"[model] endpoint esistente: {ep}")
-            return ServerHandle(None, ep)
+            return ServerHandle(None, ep, model_name=settings.model_tag)
         raise TranslationError(
             f"endpoint {ep} non raggiungibile: avvia llama-server oppure "
             "imposta model_path in config."
         )
-    if not settings.model_path:
+    candidates = model_candidates(settings)
+    existing = [c for c in candidates if c.is_file()]
+    if not candidates:
         raise TranslationError(
             "Serve un modello: imposta model_path (GGUF) o endpoint in "
             "everything2epub.toml / config.example.toml."
         )
-    model = Path(settings.model_path).expanduser()
-    if not model.is_file():
-        raise TranslationError(f"GGUF non trovato: {model}")
+    if not existing:
+        raise TranslationError(
+            "Nessun GGUF trovato tra i configurati: "
+            + ", ".join(str(c) for c in candidates)
+            + " (lancialo con ./scripts/setup.sh per scaricarli)"
+        )
+    errors: list[str] = []
+    for model in existing:
+        try:
+            return _launch_llama_server(settings, model, log=log)
+        except TranslationError as exc:
+            errors.append(f"{model.name}: {exc}")
+            if len(existing) > 1:
+                log(f"[model] avvio fallito con {model.name} ({exc}); ripiego sul modello successivo")
+    raise TranslationError("Tutti i modelli configurati sono falliti: " + " | ".join(errors))
+
+
+def model_candidates(settings: Settings) -> list[Path]:
+    """Catena di modelli da provare, in ordine: primario, fallback, discovery.
+
+    Parameters
+    ----------
+    settings : Settings
+        Configurazione con eventuali `model_path` / `fallback_model_path`.
+
+    Returns
+    -------
+    list of Path
+        Se `model_path` o `fallback_model_path` sono impostati: quelli (in
+        quest'ordine). Altrimenti discovery in `~/llm/models/` preferendo il
+        migliore che entra in 6 GB: 7B-IQ2, poi 1.8B-Q8_0, poi Q6_K eosfix.
+    """
+    configured: list[Path] = []
+    for raw in (settings.model_path, settings.fallback_model_path):
+        if raw:
+            configured.append(Path(raw).expanduser())
+    if configured:
+        return configured
+    base = Path.home() / "llm" / "models"
+    discovered = [
+        base / "Hy-MT3-7B-IQ2.gguf",
+        base / "Hy-MT3-1.8B-Q8_0.gguf",
+        base / "Hy-MT3-1.8B.Q6_K.eosfix.gguf",
+        base / "Hy-MT3-1.8B.Q6_K.gguf",
+    ]
+    return [p for p in discovered if p.is_file()]
+
+
+def _launch_llama_server(settings: Settings, model: Path, log=print) -> ServerHandle:
+    """Avvia llama-server per un singolo GGUF; solleva se non diventa sano."""
     binary = find_llama_server(settings)
     port = _free_port(settings.port)
     endpoint = f"http://127.0.0.1:{port}/v1"
@@ -399,6 +455,6 @@ def ensure_server(settings: Settings, log=print) -> ServerHandle:
                 f"Comando: {' '.join(cmd)}"
             )
         if _health_ok(endpoint.removesuffix("/v1")):
-            return ServerHandle(proc, endpoint)
+            return ServerHandle(proc, endpoint, model_name=model.name)
         time.sleep(1.5)
     raise TranslationError(f"llama-server non pronto entro 300s (vedi {log_path})")

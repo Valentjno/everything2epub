@@ -20,19 +20,18 @@ source_language = "auto"
 # endpoint_flavor = "auto"     # auto | llamacpp | openai
 # model_name = "nome-modello"  # se il server richiede il campo "model"
 # 2) percorso del GGUF: il tool avvia e ferma da solo llama-server
-# Default veloce: 1.8B Q8_0 ufficiale (miglior quant; EOS gia' corretto).
-model_path = "/home/valentino/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
-# Profilo QUALITA' (Tencent paper: 7B-IQ2 ~89.6 vs 1.8B-Q8 ~82.1 aggregato;
-# misurato qui: server ~19 tok/s singolo stream, ~3-5x piu' lento del 1.8B):
-# model_path = "/home/valentino/llm/models/Hy-MT3-7B-IQ2.gguf"
-# parallel = 1
-# context_per_slot = 4096
-# (in [translate] workers = 1)  -- scarica con DOWNLOAD_7B_IQ2=1 ./scripts/setup.sh
+# Default = MODELLO MIGLIORE che entra nei 6 GB: 7B IQ2 ufficiale
+# (paper: ~89.6 aggregato vs ~82.1 del 1.8B-Q8; misurato qui ~19 tok/s
+# single-stream, ~3-5x piu' lento). Se non parte (VRAM/arch), ripiega
+# automaticamente su fallback_model_path: il migliore EPUB sempre.
+model_path = "/home/valentino/llm/models/Hy-MT3-7B-IQ2.gguf"
+fallback_model_path = "/home/valentino/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
 # llama_server = "/home/valentino/llm/bin/llama-b11928/llama-server"
 port = 8091
 # Slot paralleli del server (contesto totale = context * parallel).
-# RTX 3060 6GB + 1.8B Q6_K: 4 slot @4096 stanno larghi.
-parallel = 4
+# Profilo qualita' 7B: 1 slot @4096 (VRAM ~5.8 GB). Profilo VELOCE 1.8B:
+# parallel = 4, context_per_slot = 4096, [translate] workers = 4.
+parallel = 1
 context_per_slot = 4096
 # Parametri consigliati dalla scheda Tencent per Hy-MT3 1.8B/7B
 temperature = 0.7
@@ -42,7 +41,7 @@ repeat_penalty = 1.05
 max_output_tokens = 3072
 
 [translate]
-workers = 4            # richieste parallele (<= slot del server)
+workers = 1            # richieste parallele (<= slot del server; profilo veloce 1.8B: 4)
 glossary = ""          # file "termine = traduzione" per riga (opzionale)
 cache_dir = ".cache/translation"
 max_attempts = 3
@@ -53,9 +52,9 @@ max_attempts = 3
 # ebook_convert = "ebook-convert"       # Calibre
 # epubcheck_jar = "/path/epubcheck.jar" # oppure epubcheck in PATH
 # java = "java"
-# Motore PDF: "calibre" (fedelta' immagini originali) | "docling" (struttura migliore)
-#               | "ocr" (PDF scansionati: PaddleOCR-VL locale, vedi sotto)
-pdf_engine = "calibre"
+# Motore PDF: "auto" (rileva scansione via poppler: OCR se configurato, altrimenti
+#               Calibre) | "calibre" (fedelta' immagini) | "docling" | "ocr"
+pdf_engine = "auto"
 # Interprete con docling installato (richiesto solo con pdf_engine=docling)
 # docling_python = "/path/venv/bin/python"
 # OCR: GGUF PaddleOCR-VL + mmproj (setup.sh li scarica in ~/llm/models/paddleocr-vl-1.8)
