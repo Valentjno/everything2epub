@@ -1,128 +1,229 @@
+<!-- prettier-ignore -->
+<div align="center">
+
 # everything2epub
 
-**Qualsiasi documento → EPUB pulito e tradotto, 100% in locale.**
+**Any document → clean EPUB, translated into your language, 100% local.**
 
-Converte PDF, EPUB, DOCX, Markdown, HTML e TXT in EPUB 3 ben formato e — se
-vuoi — lo traduce nella lingua che scegli (default: italiano) con un modello
-di traduzione locale (**Hy-MT3** di Tencent via llama.cpp), senza API esterne,
-senza cloud, senza costi. Poi **controlla il risultato**: epubcheck, tutti i
-link interni e le ancore, e che le immagini siano byte-identiche all'originale.
+[![Python](https://img.shields.io/badge/Python->=3.11-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
+[![Fully local](https://img.shields.io/badge/100%25-local%20%7C%20no%20cloud-2ea44f?style=flat-square)](docs/PIPELINE.md)
+[![Model](https://img.shields.io/badge/model-Hy--MT3%201.8B%20Q6__K-7c3aed?style=flat-square)](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)
+[![Runtime dependency](https://img.shields.io/badge/runtime%20deps-1%20(lxml)-lightgrey?style=flat-square)](pyproject.toml)
+[![License](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey?style=flat-square)](LICENSE)
 
-Pensato per girare con agenti da terminale (OpenCode, Claude Code, Codex…):
-una configurazione sola in `everything2epub.toml`, un comando solo da lanciare.
+[Overview](#overview) • [Architecture](#architecture) • [Features](#features) • [Getting started](#getting-started) • [Usage](#usage) • [QA & verification](#qa--verification) • [Credits](#credits)
 
-```bash
-everything2epub libro.pdf                      # -> libro.it.epub
-everything2epub libro.docx --to en             # -> libro.en.epub
-everything2epub libro.epub --no-translate      # solo conversione pulita
-everything2epub libro.epub --check-only        # solo controllo QA
-```
+</div>
 
-## Come funziona (in breve)
-
-```
-input (pdf/docx/epub/md/html/txt/…)
-   │  1. NORMALIZZA con il miglior tool per formato — MAI passando per il PDF
-   │     epub→copia · docx/md/html→Pandoc · pdf→Calibre (o Docling) · altro→Calibre
-   ▼
-EPUB intermedio (lingua originale, grafica e link intatti)
-   │  2. TRADUCI a blocchi: testo dei paragrafi/titoli con markup inline
-   │     protetto da delimitatori ⟦n⟧…⟦/n⟧ (link, corsivi, note intatti),
-   │     glossario opzionale, cache per riprendere gli interrotti
-   ▼
-   │  3. RICOSTRUISCI: riscrive solo i testi tradotti; immagini/font/CSS
-   │     restano byte-identici, id e link non vengono toccati
-   ▼
-EPUB finale
-   │  4. VERIFICA: epubcheck + link/ancore + hash immagini + report QA (.md/.json)
-   ▼
-libro.it.epub  +  libro.it.qa.md
-```
-
-Dettagli, motivazioni e misure reali (Pandoc vs Calibre vs Docling, 1.8B vs 7B,
-bug EOS del GGUF) in **[docs/PIPELINE.md](docs/PIPELINE.md)**.
-
-## Installazione
-
-Prerequisiti: Python 3.11+, una GPU NVIDIA per il modello
-(testato su **RTX 3060 Laptop 6 GB**), [llama.cpp](https://github.com/ggml-org/llama.cpp)
-(build con CUDA), e per i tool esterni vedi sotto.
+Convert PDF, EPUB, DOCX, Markdown, HTML, or TXT into a well-formed EPUB 3 — and optionally translate it into Italian (or any of 102 supported languages) with a local translation model, with **no cloud APIs, no accounts, and no costs**. Every output is verified: EPUBCheck validation, every internal link and anchor resolved, and proof that the images are byte-identical to the source.
 
 ```bash
-git clone <questo-repo> && cd everything2epub
-./scripts/setup.sh            # venv + download modello Q6_K + patch EOS
-cp config.example.toml everything2epub.toml   # e regola model_path
+everything2epub book.pdf                    # → book.it.epub
+everything2epub book.docx --to en           # → book.en.epub
+everything2epub book.epub --no-translate    # clean conversion only
+everything2epub book.it.epub --check-only   # QA only, no conversion
 ```
 
-Tool esterni (la pipeline li *chiama*, non li reimplementa — codice nostro minimo):
+> [!TIP]
+> Built to be driven by a coding agent (OpenCode, Claude Code, Codex, …): keep one `everything2epub.toml` next to your books and ask the agent to *"convert and translate this book to Italian"* — configuration, model server lifecycle, resume, and QA are handled by the CLI.
 
-| Tool | Serve per | Installazione tipica |
-|---|---|---|
-| **Pandoc** | DOCX/MD/HTML/TXT → EPUB | `sudo apt install pandoc` |
-| **Calibre** (`ebook-convert`) | PDF e formati vari → EPUB | https://calibre-ebook.com/download |
-| **Docling** (opzionale) | PDF con struttura migliore | venv dedicato, imposta `docling_python` |
-| **epubcheck + Java** (opzionale) | validazione finale | https://github.com/w3c/epubcheck |
+## Overview
 
-Il modello è Hy-MT3-1.8B in GGUF **Q6_K** (1,4 GB) da
-[huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF),
-con la **patch EOS** di `scripts/patch_eos.py` (senza, il server non si ferma
-mai: vedi docs/PIPELINE.md § "il bug EOS"). In alternativa il 7B Q4_K_M
-community è configurabile ma, misurato sulla 3060 6GB, è ~50× più lento
-(~2 tok/s contro ~100 tok/s): il default sensato resta il 1.8B.
+The core design decision: **never route through PDF.** PDF is a page-layout format, not a document structure — converting through it destroys the navigable table of contents, real internal links, metadata, and the original embedded images. Instead, each input format is normalized directly to an intermediate EPUB with the best-suited tool, and translation happens *on that EPUB*, replacing only text nodes. Images, fonts, CSS, cover, and link targets are never decoded, recompressed, or renumbered.
 
-## Uso
+Two measured consequences drive the defaults (full evidence in [docs/PIPELINE.md](docs/PIPELINE.md)):
+
+- **Model:** Hy-MT3-1.8B Q6_K at ~100 tok/s vs the community 7B Q4_K_M at ~2 tok/s on an RTX 3060 Laptop (6 GB) — similar sample quality, ~50× speed difference. Default: **1.8B**.
+- **PDF engine:** Calibre preserves embedded images byte-identically; Docling splits fewer paragraphs but re-renders images, loses most italics in HTML export, and took 434 s on the test book. Default: **Calibre**, Docling optional.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    IN["Input document<br/>PDF · EPUB · DOCX · MD · HTML · TXT · MOBI…"]
+    subgraph N["1 · NORMALIZE — src/everything2epub/normalize.py"]
+        direction TB
+        EP["EPUB → 1:1 copy"]
+        PA["Pandoc<br/>DOCX · MD · HTML · TXT"]
+        CA["Calibre ebook-convert<br/>PDF (default) · MOBI/AZW3/ODT…"]
+        DO["Docling → HTML → Pandoc<br/>PDF (optional engine)"]
+        FIX["Fix-ups: explicit lang metadata,<br/>empty nav spans removed"]
+    end
+    MID["Intermediate EPUB<br/>(source language, graphics & links intact)"]
+    subgraph T["2 · TRANSLATE — epubdoc.py + llm.py + cache.py"]
+        direction TB
+        SEL["Select leaf text blocks<br/>p · h1–h6 · li · blockquote · td …"]
+        LIN["Linearize: semantic inline markup → ⟦n⟧…⟦/n⟧<br/>presentational spans stay inline (transparent)"]
+        MT["Hy-MT3 via llama.cpp (local server)<br/>official Tencent prompts · glossary · cache"]
+        VAL["Validate per block: marker balance,<br/>length ratio, prompt-leak detection"]
+        RB["Rebuild: restore markup, reinsert spans<br/>by proportional word mapping"]
+    end
+    OUT["Final EPUB<br/>dc:language updated · everything else byte-identical"]
+    subgraph Q["3 · QA — qa.py"]
+        direction TB
+        EC["EPUBCheck (if Java available)"]
+        LK["Internal links & anchors"]
+        IM["Image SHA-256 comparison"]
+    end
+    REP["Report: *.qa.md + *.qa.json"]
+
+    IN --> EP & PA & CA & DO
+    EP & PA & CA & DO --> FIX --> MID
+    MID --> SEL --> LIN --> MT --> VAL --> RB --> OUT
+    MID -.compare.-> Q
+    OUT --> Q --> REP
+```
+
+### How translation protects the document
+
+- **Semantic markup** (`<a href>`, `<em>`, `<strong>`, `<sup>`, `<code>`…) is replaced by delimiters `⟦1⟧…⟦/1⟧` — the model's official delimiter mechanism — so links, footnotes, and emphasis survive translation even when word order changes.
+- **Presentational `<span>` elements** (e.g. Calibre's typographic spans) are *not* marker-protected: measured on real data, a marker around a short fragment (`<span>CAN</span>`) makes the model leave it untranslated or translate it in isolation (`Io PUO' Prendi`). Spans stay inline during translation and are reinserted afterwards by proportional word mapping.
+- **Typographic ALL-CAPS** emphasis is lowercased in the model input (`I CAN take…` produced unstable garbage like `POTOREI`; `I can take…` is stable and correct). Known acronyms are preserved.
+- **Validation with retry**: marker balance, length ratio, and prompt-leak detection (the model sometimes echoes its own instructions into the text). Failures retry with a different seed, then fall back to translating text segments with markers fixed in place — structure is never sacrificed for fluency.
+- **Cache**: translations are cached on disk keyed by text + language + model, so an interrupted book resumes for free.
+
+### Module map
+
+| Module | Responsibility |
+|---|---|
+| `src/everything2epub/cli.py` | CLI, config precedence (CLI > env `E2E_*` > TOML > defaults), orchestration |
+| `src/everything2epub/normalize.py` | Format detection; Pandoc / Calibre / Docling engines; intermediate fix-ups |
+| `src/everything2epub/epubdoc.py` | EPUB/ZIP handling, spine parsing, block selection, linearization & rebuild, transparent spans |
+| `src/everything2epub/llm.py` | Hy-MT3 prompts (official Tencent templates), glossary, output cleanup, llama.cpp server lifecycle |
+| `src/everything2epub/cache.py` | Persistent translation cache (JSONL, append-only) |
+| `src/everything2epub/qa.py` | EPUBCheck runner, link/anchor checker, image-hash comparator, QA reports |
+| `src/everything2epub/docling_export.py` | Docling subprocess entry point (runs in the Docling venv) |
+| `scripts/patch_eos.py` | Fixes the broken `eos_token_id` in Tencent's 1.8B GGUF (see below) |
+| `scripts/setup.sh` | One-shot setup: venv, model download, EOS patch, tool checks |
+
+## Features
+
+- **Everything in, EPUB out** — PDF, EPUB, DOCX, Markdown, HTML, TXT via Pandoc/Calibre/Docling; MOBI/AZW3/ODT and more via Calibre. EPUB input is copied 1:1.
+- **Local translation, your target language** — Hy-MT3 (102 languages) via llama.cpp; `--to it|en|fr|de|…`, `--from-lang` optional.
+- **Markup-safe translation** — links, footnotes, emphasis, and images are structurally preserved; only text nodes change.
+- **Domain glossary** — `termine = traduzione` per line; terms are injected only into blocks that actually contain them.
+- **Resumable** — disk cache keyed by content; re-running a command after an interruption costs nothing for finished blocks.
+- **Mandatory QA** — EPUBCheck, internal link/anchor resolution, and byte-identity check of all images between intermediate and final EPUB, with human- and machine-readable reports.
+- **Agent-friendly** — single TOML config, sensible defaults, `--strict` exit code for scripting, `--check-only` for validating existing EPUBs.
+- **Minimal footprint** — one runtime dependency (`lxml`); everything else is mature external tools invoked as subprocesses.
+
+## Getting started
+
+### Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| Python 3.11+ | |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (`llama-server`, CUDA build) | runs the translation model locally |
+| [Pandoc](https://pandoc.org) | DOCX / Markdown / HTML / TXT normalization |
+| [Calibre](https://calibre-ebook.com) (`ebook-convert`) | PDF and other formats |
+| [Docling](https://github.com/docling-project/docling) *(optional)* | alternative PDF engine, in its own venv |
+| [EPUBCheck](https://github.com/w3c/epubcheck) + Java *(optional)* | final validation step |
+| NVIDIA GPU recommended | tested on RTX 3060 Laptop, 6 GB VRAM |
+
+### Setup
 
 ```bash
-# libro completo, tradotto in italiano (default)
+git clone <this-repo> everything2epub && cd everything2epub
+./scripts/setup.sh                          # venv + downloads Hy-MT3-1.8B Q6_K + EOS patch
+cp config.example.toml everything2epub.toml # set model_path (or endpoint)
+```
+
+> [!IMPORTANT]
+> Tencent's official Hy-MT3-1.8B GGUF declares `eos_token_id = 3` instead of the real end-of-turn token `120020`, so llama.cpp never stops generating and the model continues with invented sentences. `setup.sh` applies `scripts/patch_eos.py`, producing a `*.eosfix.gguf` copy with only those 4 metadata bytes corrected — use that file as `model_path`. Details in [CHANGELOG.md](CHANGELOG.md).
+
+> [!NOTE]
+> Converted books and model weights are never committed to this repository: `*.epub`, `*.pdf`, and `*.gguf` are git-ignored. Keep your library and models outside the repo tree.
+
+## Usage
+
+```bash
+# Full book, translated to Italian (default)
 everything2epub "The Empty Space (1995).pdf"
 
-# lingua sorgente/destinazione a piacere (102 lingue supportate da Hy-MT3)
-everything2epub libro.docx --from-lang en --to fr
+# Language pair + domain glossary
+everything2epub book.epub --from-lang en --to fr --glossary theatre.txt
 
-# termini fissi di dominio (teatro, medicina, legale…)
-everything2epub libro.epub --glossary glossary.txt
+# Conversion only / QA only
+everything2epub book.docx --no-translate
+everything2epub book.it.epub --check-only
 
-# prova rapida sui primi capitoli/blocchi (utile per tarare glossario e prompt)
-everything2epub libro.pdf --max-chapters 2
-everything2epub libro.pdf --max-blocks 50
+# Quick trial on the first chapters or blocks (tune glossary/prompts cheaply)
+everything2epub book.pdf --max-chapters 2
+everything2epub book.pdf --max-blocks 50
 
-# solo controllo qualità di un EPUB gia' esistente
-everything2epub libro.it.epub --check-only
+# Alternative PDF engine / existing model server / strict QA for scripting
+everything2epub book.pdf --pdf-engine docling
+everything2epub book.pdf --endpoint http://127.0.0.1:8091/v1
+everything2epub book.pdf --strict        # exit code 2 if QA finds errors
 ```
 
-Se un libro si interrompe, rilancia lo stesso comando: la cache in
-`.cache/translation` (chiavi: testo+lingua+modello) rende la ripresa quasi
-gratuita. L'output finale è accompagnato da `<nome>.qa.md` con esiti di
-epubcheck, link rotti (se ce ne sono), conteggio immagini e blocchi tradotti.
+Configuration lives in `everything2epub.toml` (see [config.example.toml](config.example.toml): target language, model path *or* endpoint, server slots/context, glossary, PDF engine, tool paths). Precedence: **CLI > `E2E_*` environment variables > TOML > built-in defaults** — designed so an agent or script needs no code changes to reconfigure a run.
 
-### Configurazione
+## QA & verification
 
-`everything2epub.toml` (vedi `config.example.toml`): lingua target, percorso
-del GGUF **oppure** endpoint di un llama-server già attivo, porta/slot del
-server, glossario, motore PDF (`calibre`|`docling`), percorsi dei tool.
-Ogni chiave è sovrascrivibile da CLI (`--to`, `--model-path`, `--endpoint`, …)
-e da variabili `E2E_*` (es. `E2E_MODEL_PATH`). Con OpenCode/Claude Code basta
-dire all'agente: *"traduci X in italiano con everything2epub"* — la config è già lì.
+Every run ends with a report (`<output>.qa.md` for humans, `<output>.qa.json` for machines) covering:
 
-## Cosa NON fa (per ora)
+- **EPUBCheck** result (when Java + jar are available; skipped explicitly otherwise),
+- **internal links**: every `href` file reference exists in the ZIP and every `#anchor` resolves to an existing `id` (external links are counted, not fetched),
+- **graphics**: SHA-256 of every image in the intermediate vs final EPUB — they must be byte-identical, since translation never touches media files,
+- **translation stats**: blocks translated / fallback / unchanged / failed, word counts before and after.
 
-- **PDF scansionati/immagine**: nessun OCR (Docling può abilitarlo; per OCR+LLM
-  vision esiste `tajirhas9/pdf2epub-ai`, da cui questo progetto prende spunto
-  per la QA a pagine ma non il codice — licenza PolyForm Noncommercial).
-- **Libri a layout fisso** (fumetti, album illustrati): la traduzione a blocchi
-  è pensata per testi rifluibili (reflowable).
-- Non modifica mai le immagini: se vuoi ritagliarle/migliorare la qualità
-  rispetto al PDF sorgente, è il motore di normalizzazione (Calibre/Docling)
-  a doverlo fare a monte.
+Verified end-to-end on real books during development: a full 72k-word EPUB translated with EPUBCheck OK, 797/797 internal links resolved, 0 failed blocks; PDF and DOCX paths likewise.
 
-## Sviluppo
+## Performance notes
 
-```bash
-.venv/bin/python -m pytest      # test di round-trip markup + EPUB sintetico
-```
+Measured on the development machine (RTX 3060 Laptop 6 GB, 12 GB RAM free):
 
-Dipendenza runtime: solo `lxml`. Tutto il resto è riuso di tool esterni.
+| Component | Measurement |
+|---|---|
+| Hy-MT3-1.8B Q6_K (4 slots @ 4096 ctx) | ~80–105 tok/s, ~2 GB VRAM |
+| Hy-MT3-7B Q4_K_M (community) | ~1.5–3.7 tok/s, 5.9 GB VRAM — kept as an option, not the default |
+| Calibre PDF → EPUB (Brook) | seconds; preserves original embedded images |
+| Docling PDF → HTML (Brook) | 434 s; fewer paragraph splits, images re-rendered, italics mostly lost |
+
+> [!WARNING]
+> Scanned/image-only PDFs are not supported by default (no OCR in the default path). For those, use Docling with OCR enabled or a vision-capable converter such as [pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) — studied for this project, not used (its PolyForm Noncommercial license forbids commercial reuse).
+
+## Credits
+
+This project is a thin orchestration layer: the heavy lifting is done by mature open-source tools, invoked as external processes. No third-party source code is copied into this repository. Full license texts and copyright notices are collected in [NOTICE.md](NOTICE.md).
+
+**Used at runtime**
+
+| Component | Role | License | Repository |
+|---|---|---|---|
+| [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Tencent) | translation model (GGUF Q6_K) | Apache-2.0 | [huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | model inference server | MIT | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) |
+| [Pandoc](https://pandoc.org) | DOCX/MD/HTML/TXT → EPUB | GPL-2.0-or-later | [jgm/pandoc](https://github.com/jgm/pandoc) |
+| [Calibre](https://calibre-ebook.com) | PDF / MOBI / AZW3 / ODT → EPUB | GPL-3.0 | [kovidgoyal/calibre](https://github.com/kovidgoyal/calibre) |
+| [Docling](https://github.com/docling-project/docling) | optional PDF structure extraction | MIT | [docling-project/docling](https://github.com/docling-project/docling) |
+| [EPUBCheck](https://github.com/w3c/epubcheck) (W3C/IDPF) | EPUB validation | BSD-3-Clause | [w3c/epubcheck](https://github.com/w3c/epubcheck) |
+| [lxml](https://lxml.de) | XML/XHTML parsing (only runtime dependency) | BSD-3-Clause | [lxml/lxml](https://github.com/lxml/lxml) |
+
+**Studied for design inspiration** (no code copied; their licenses remain with their authors)
+
+| Project | What was taken as inspiration | License |
+|---|---|---|
+| [tajirhas9/pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) | page-level QA mindset for PDF conversion | PolyForm Noncommercial 1.0.0 |
+| [yihong0618/bilingual_book_maker](https://github.com/yihong0618/bilingual_book_maker) | in-place book translation workflow | MIT |
+| [oomol-lab/epub-translator](https://github.com/oomol-lab/epub-translator) | EPUB-in-place translation approach | MIT |
+| [wisupai/e2m](https://github.com/wisupai/e2m) | everything-to-epub normalization idea | — (reference only) |
+
+## FAQ
+
+**Why not convert everything to PDF first, check it, then translate?**
+PDF is a layout format: going through it loses the navigable TOC, true internal links, and original-resolution images. Normalizing directly to EPUB (per-format best tool) and translating text nodes in place preserves all three — see [docs/PIPELINE.md](docs/PIPELINE.md).
+
+**Why is the 1.8B model the default over the 7B?**
+Measured on a 6 GB GPU: ~100 tok/s vs ~2 tok/s, with comparable quality on test passages (both follow glossaries and preserve delimiters). The 7B remains available via `model_path` in the config.
+
+**Can I use a different OpenAI-compatible endpoint?**
+Yes — set `endpoint` in the TOML or `--endpoint`. The server must serve a translation model you trust; EOS-patched GGUFs are recommended (see the setup warning above).
+
+**Where are my books/models? Are they in git?**
+No. Inputs, outputs, and weights live outside the repo (`*.pdf`, `*.epub`, `*.gguf` are git-ignored). The repository contains code and documentation only.
 
 ---
-Repo privata per uso personale. I libri convertiti/tradotti non vanno mai
-committati (vedi `.gitignore`).
+
+Copyright © 2026 Valentino Merlino. All rights reserved — see [LICENSE](LICENSE). Third-party components are used under their own licenses; see [NOTICE.md](NOTICE.md). Development history, including every resolved bug, is logged in [CHANGELOG.md](CHANGELOG.md).

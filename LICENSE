@@ -1,0 +1,14 @@
+Copyright © 2026 Valentino Merlino. All rights reserved.
+
+This is a private project. No license is granted to copy, modify, merge,
+publish, distribute, sublicense, or sell copies of the software in this
+repository, except to the copyright holder.
+
+Third-party components used by this project (invoked as external tools,
+library dependencies, or model weights obtained by the user) remain under
+their own licenses and copyrights; see NOTICE.md for the complete list with
+repositories and license identifiers.
+
+Book files (PDF/EPUB/DOCX/…) and model weights (GGUF) are inputs/outputs of
+this tool, are never part of this repository, and remain subject to their
+own rights holders.

@@ -1,0 +1,90 @@
+# Changelog — everything2epub
+
+All notable features and resolved bugs, with the evidence that motivated each fix.
+Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
+
+## [Unreleased]
+
+### Fixed
+- **Segment fallback could translate fragments without context** (residual, documented):
+  a short semantic fragment (e.g. `<em>can</em>`) translated by the segment fallback
+  lacks its verbal context. Mitigation planned: translate the flattened sentence and
+  realign segments proportionally (same technique now used for transparent spans).
+  Not observed in current test books — short semantic markers (e.g. `<i>objective</i>`)
+  translate correctly.
+
+## [0.1.0] — 2026-12-16
+
+First working release: full pipeline (normalize → translate → rebuild → QA),
+proven end-to-end on a full 72k-word EPUB, a PDF book, and a DOCX with images/links.
+
+### Added (features)
+- Format normalization to intermediate EPUB: EPUB passthrough (1:1 copy),
+  Pandoc for DOCX/MD/HTML/TXT, Calibre for PDF/MOBI/AZW3/ODT, optional Docling engine.
+- Local translation with Hy-MT3 via llama.cpp; official Tencent prompt templates
+  (default / delimiters / terminology); configurable target language (102 languages).
+- Markup-safe block translation: semantic inline elements protected by
+  `⟦n⟧…⟦/n⟧` delimiters; long blocks split at sentence boundaries (marker-depth 0 only).
+- Domain glossary (`term = translation` per line), injected only into blocks that
+  contain the term (official "Reference the following translations" template).
+- Persistent translation cache (JSONL) keyed by text+language+model — interrupted
+  books resume without re-translating finished blocks.
+- Automatic llama.cpp server lifecycle (start/wait-health/stop) or external endpoint.
+- QA stage on every run: EPUBCheck, internal link/anchor resolution, image SHA-256
+  byte-identity between intermediate and final EPUB, `*.qa.md` + `*.qa.json` reports,
+  `--strict` exit code 2.
+- Configuration: `everything2epub.toml` + `E2E_*` env vars + CLI overrides
+  (precedence CLI > env > TOML > defaults), `--check-only`, `--no-translate`,
+  `--max-chapters` / `--max-blocks` trial modes.
+- `scripts/setup.sh` (venv, model download via HF API, EOS patch, tool checks) and
+  `scripts/patch_eos.py`.
+- Test suite: markup round-trip, transparent spans, synthetic EPUB end-to-end
+  (images byte-identical, links resolve, language updated).
+
+### Fixed (bugs resolved, with evidence)
+- **GGUF EOS bug (Tencent Hy-MT3-1.8B)**: `tokenizer.ggml.eos_token_id = 3` instead of
+  `120020` (`<｜hy_place▁holder▁no▁2｜>`) → llama.cpp never stops; model loops invented
+  sentences up to `max_tokens` (measured: 31 s of garbage for one sentence).
+  Fixed by `scripts/patch_eos.py` (rewrites those 4 metadata bytes in a `.eosfix.gguf`
+  copy; verified: clean stops, `finish_reason=stop`).
+- **Runaway generation safety net**: stop strings + `max_tokens` proportional to source
+  length + output cleanup, for any endpoint serving a non-patched GGUF.
+- **Prompt leak into output**: on some blocks the model prepended a paraphrase of the
+  delimiter instructions (measured on Brook: *"Devi mantenere esattamente lo stesso
+  numero di delimitatori…"*). Fixed with leak-pattern detection
+  (`has_instruction_leak`): block attempt is rejected and retried; leaked outputs are
+  never written to the cache (cache format bumped to `v4` to invalidate poisoned entries).
+- **Presentational-span fragmentation (the "Io PUO' Prendi" case)**: Calibre splits
+  `I <span>CAN </span>take…`; marker-protecting the span left `CAN` untranslated, and the
+  segment fallback translated `CAN`/`take` in isolation. Fixed: presentational `<span>`s
+  are transparent during translation (kept inline, full sentence context) and reinserted
+  afterwards by proportional word mapping. Result on the real block:
+  *"Posso prendere qualsiasi spazio vuoto e chiamarlo un palco nudo."*
+- **Typographic ALL-CAPS instability**: with `I CAN take…` the model variably produced
+  `POTONO` / `POTOSO` / `POTOREI`; with `can` lowercase it is stable and correct in all
+  trials. Fixed with `normalize_caps_for_mt` (lowercase ≥3-letter ALL-CAPS tokens in
+  model input; acronym allow-list; verified BBC/USA are regenerated correctly by the model).
+- **Pandoc language `C` (EPUBCheck OPF-092)**: Pandoc inferred `dc:language`/`xml:lang="C"`
+  from the system locale (`LANG=C.UTF-8`). Fixed twice: explicit `lang` metadata to Pandoc
+  (`und` or the configured source language) and `xml:lang` correction in `set_language`.
+- **Pandoc empty spans in nav (EPUBCheck RSC-005)**: DOCX anchor bookmarks become empty
+  `<span>`s inside the TOC nav, which EPUBCheck rejects. Fixed by
+  `fix_nav_empty_spans`: removes empty nav spans, preserves their tail text, and transfers
+  the span `id` to the parent `<a>` so anchors keep resolving.
+- **Docling images dropped**: default HTML export uses `image_mode=PLACEHOLDER` → 0 `<img>`
+  despite detected pictures. Fixed with `ImageRefMode.EMBEDDED` (verified on a test PDF:
+  media file present in the EPUB). Also removed the obsolete
+  `settings.allow_external_plugins` line (current Docling rejects it) and fixed relative-path
+  resolution in the Docling subprocess (paths are now absolute).
+- **`--no-translate` ignored `-o`**: output stayed inside the workdir. Fixed by copying the
+  intermediate to the requested output path.
+- **7B community GGUF too slow for this GPU**: measured ~1.5–3.7 tok/s at 5.9 GB VRAM
+  (vs ~100 tok/s for the 1.8B at ~2 GB). Not a code bug — recorded as a measured decision:
+  1.8B Q6_K is the default; the 7B remains configurable.
+
+### Measured results (development machine)
+- Full EPUB book (72,040 words) translated: 2,582 blocks, 0 failed, EPUBCheck OK,
+  797/797 links resolved, 5/5 images byte-identical. ~27 min on 4 parallel slots.
+- PDF book via Calibre: EPUBCheck OK; Docling alternative measured at 434 s with
+  fewer paragraph splits but re-rendered images and lost italics (see docs/PIPELINE.md).
+- DOCX via Pandoc: EPUBCheck OK after the two fix-ups above; images byte-identical.
