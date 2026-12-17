@@ -24,9 +24,9 @@ source_language = "auto"
 # (paper: ~89.6 aggregato vs ~82.1 del 1.8B-Q8; misurato qui ~19 tok/s
 # single-stream, ~3-5x piu' lento). Se non parte (VRAM/arch), ripiega
 # automaticamente su fallback_model_path: il migliore EPUB sempre.
-model_path = "/home/valentino/llm/models/Hy-MT3-7B-IQ2.gguf"
-fallback_model_path = "/home/valentino/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
-# llama_server = "/home/valentino/llm/bin/llama-b11928/llama-server"
+model_path = "~/llm/models/Hy-MT3-7B-IQ2.gguf"
+fallback_model_path = "~/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
+# llama_server = "~/llm/bin/llama-b11928/llama-server"
 port = 8091
 # Slot paralleli del server (contesto totale = context * parallel).
 # Profilo qualita' 7B: 1 slot @4096 (VRAM ~5.8 GB). Profilo VELOCE 1.8B:
@@ -58,8 +58,8 @@ pdf_engine = "auto"
 # Interprete con docling installato (richiesto solo con pdf_engine=docling)
 # docling_python = "/path/venv/bin/python"
 # OCR: GGUF PaddleOCR-VL + mmproj (setup.sh li scarica in ~/llm/models/paddleocr-vl-1.8)
-# ocr_model_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
-# ocr_mmproj_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
+# ocr_model_path = "~/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
+# ocr_mmproj_path = "~/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
 # ocr_endpoint = ""          # oppure un llama-server --mmproj gia' attivo
 # ocr_dpi = 200              # risoluzione render pagine (pdftoppm)
 # ocr_max_pages = 0          # 0 = tutte; utile per test rapidi

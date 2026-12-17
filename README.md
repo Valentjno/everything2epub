@@ -363,12 +363,12 @@ Example — "translate everything to Italian with my local model, OCR for scans"
 language = "it"
 
 [model]
-model_path = "/home/valentino/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
+model_path = "~/llm/models/Hy-MT3-1.8B-Q8_0.gguf"
 
 [tools]
 pdf_engine = "ocr"
-ocr_model_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
-ocr_mmproj_path = "/home/valentino/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
+ocr_model_path = "~/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
+ocr_mmproj_path = "~/llm/models/paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf"
 ```
 
 ### Languages and the same-language skip

@@ -315,7 +315,7 @@ def _health_ok(endpoint: str) -> bool:
 
 def find_llama_server(settings: Settings) -> str:
     if settings.llama_server:
-        return settings.llama_server
+        return str(Path(settings.llama_server).expanduser())
     found = shutil.which("llama-server")
     if found:
         return found
