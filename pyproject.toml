@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Convert any document (PDF, EPUB, DOCX, Markdown, HTML, TXT) to a clean EPUB translated into your target language, fully local (Hy-MT3 + llama.cpp), with graphic/link QA."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "All rights reserved (private project)" }
+license = { text = "MIT" }
 dependencies = [
     "lxml>=5.0",
 ]

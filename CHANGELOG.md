@@ -5,6 +5,21 @@ Dates refer to the development/test machine (RTX 3060 Laptop 6 GB).
 
 ## [Unreleased]
 
+### Changed
+- **Licensed under the MIT License** (was "all rights reserved / private"):
+  `LICENSE` now carries the full MIT text (© 2026 Valentino Merlino),
+  `pyproject.toml` declares MIT, README badge/footer updated, and `NOTICE.md`
+  gained explicit compliance notes (GPL tools are invoked as external
+  processes, never bundled/linked; Apache-2.0 model weights are downloaded by
+  the user and never redistributed; books stay outside the repo).
+- README is now public-project style: a **"Models you can use"** section
+  (translation: 7B-IQ2 default-best, Q4_K_M borderline, Q8_0/BF16 don't fit
+  6 GB, 1.8B-Q8_0 fallback, Q4_K_M/Q6_K alternatives, any OpenAI-compatible
+  endpoint; OCR: PaddleOCR-VL-1.8 GGUF + mmproj, 1.6 community alternative),
+  expanded thanks in Credits naming each author/project and exactly what was
+  taken from them (runtime components and design inspirations), and a new
+  [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ### Added
 - **Explicit cover QA check**: `check_cover` reports the cover entry, its SHA-256,
   and whether it is byte-identical between intermediate and final EPUB (a changed

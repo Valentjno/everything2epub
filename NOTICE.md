@@ -8,8 +8,28 @@ this repository, and no model weights or book files are redistributed here
 
 ## This project
 
-Copyright © 2026 Valentino Merlino. All rights reserved.
-See [LICENSE](LICENSE).
+Copyright © 2026 Valentino Merlino.
+
+Released under the MIT License — see [LICENSE](LICENSE) for the full text.
+
+### License compliance notes
+
+- This codebase is MIT-licensed. Third-party components below keep their own
+  licenses; their copyright and permission notices are recorded here.
+- **GPL tools are not bundled or linked**: Pandoc (GPL-2.0-or-later) and Calibre
+  (GPL-3.0) are invoked as separate external processes the user installs; no GPL
+  code is included in this repository, so distributing this MIT-licensed code
+  does not impose copyleft on it.
+- **Model weights are not redistributed**: Hy-MT3 and PaddleOCR-VL GGUF files
+  (Apache-2.0) are downloaded by the user from their publishers at setup time
+  and are git-ignored. Users must comply with those licenses for their own use
+  and any redistribution of weights.
+- **Books are never part of this repository**: input/output documents
+  (`*.pdf`, `*.epub`, `*.docx`, …) are git-ignored and remain the property of
+  their rights holders; convert only works you have the right to process.
+- Design-inspiration projects listed below contributed ideas only; no code was
+  copied from them (in particular, nothing from the PolyForm Noncommercial
+  project pdf2epub-ai, whose code this project does not use).
 
 ## Runtime components
 

@@ -9,9 +9,9 @@
 [![Fully local](https://img.shields.io/badge/100%25-local%20%7C%20no%20cloud-2ea44f?style=flat-square)](docs/PIPELINE.md)
 [![Model](https://img.shields.io/badge/model-Hy--MT3%207B%20IQ2%20(best)-7c3aed?style=flat-square)](https://huggingface.co/tencent/Hy-MT3-7B-GGUF)
 [![Runtime dependency](https://img.shields.io/badge/runtime%20deps-1%20(lxml)-lightgrey?style=flat-square)](pyproject.toml)
-[![License](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-[For coding agents](#for-coding-agents--run-this-first) • [Overview](#overview) • [Architecture](#architecture) • [Features](#features) • [Requirements](#requirements) • [Getting started](#getting-started) • [Usage](#usage) • [QA & verification](#qa--verification) • [Credits](#credits)
+[For coding agents](#for-coding-agents--run-this-first) • [Overview](#overview) • [Architecture](#architecture) • [Features](#features) • [Requirements](#requirements) • [Models](#models-you-can-use) • [Getting started](#getting-started) • [Usage](#usage) • [QA & verification](#qa--verification) • [Credits](#credits) • [FAQ](#faq)
 
 </div>
 
@@ -258,31 +258,68 @@ General-translation aggregates (BF16, paper Table 2): 30B-A3B ≈88.5, **7B ≈8
 
 **Languages.** Hy-MT3 covers **102 languages** (33 from Hy-MT2 — incl. Chinese, English, French, Italian, German, Spanish, Portuguese, Russian, Arabic, Japanese, Korean… — plus 64 newly added, incl. Greek, Dutch, Polish, Swedish, Finnish, Czech, Romanian, Hungarian, Ukrainian…; full list with codes in the [model card](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF#supported-languages)). Use any as target with `--to <code|name>`; automatic *detection* of the source covers en/it/fr/de/es/pt — declare others with `--from-lang`.
 
+## Models you can use
+
+Everything runs locally by default. All you need is a GGUF file (for the built-in llama.cpp path) or any OpenAI-compatible endpoint — see [Models and endpoints](#models-and-endpoints) in the FAQ.
+
+**Translation — Hy-MT3 (Tencent, Apache-2.0)** · [1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) · [7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF)
+
+| Model / quant | Size | Fits 6 GB GPU? | Local speed (RTX 3060) | Role |
+|---|---|---|---|---|
+| Hy-MT3-7B **IQ2** | 3.7 GB | ✅ (~5.8 GB server VRAM @4096×1) | ~19 tok/s single-stream | **Default — best quality that fits** |
+| Hy-MT3-7B Q4_K_M | 4.9 GB | ⚠️ borderline (tiny KV) | — | alternative 7B quant |
+| Hy-MT3-7B Q8_0 / BF16 | 8.3 / ~15 GB | ❌ | — | needs a bigger GPU |
+| Hy-MT3-30B-A3B (MoE) | — | ❌ | — | best overall in the paper, not for 6 GB |
+| Hy-MT3-1.8B **Q8_0** | 1.8 GB | ✅ | ~110 tok/s bench | **Automatic fallback** (best 1.8B version) |
+| Hy-MT3-1.8B Q4_K_M | 1.3 GB | ✅ | faster, slightly lower scores | small-footprint alternative |
+| Hy-MT3-1.8B Q6_K (community) | 1.4 GB | ✅ | legacy | needs the EOS patch (`.eosfix.gguf`) |
+| Any OpenAI-compatible endpoint | — | n/a | depends | cloud/local alternative — see FAQ |
+
+**Reading scans — PaddleOCR-VL (PaddlePaddle, Apache-2.0)** · [PaddleOCR-VL-1.8-GGUF](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF)
+
+| Model | Size | Fits 6 GB GPU? | Role |
+|---|---|---|---|
+| PaddleOCR-VL-1.8 GGUF (BF16) + mmproj | 0.94 + 0.88 GB | ✅ (~4 GB server VRAM) | **Default OCR engine** for scanned PDFs |
+| PaddleOCR-VL-1.6 Q4_K_M (community) | ~0.37 + 0.84 GB | ✅ | smaller alternative, same `--mmproj` serving |
+
 ## Credits
 
 This project is a thin orchestration layer: the heavy lifting is done by mature open-source tools, invoked as external processes. No third-party source code is copied into this repository. Full license texts and copyright notices are collected in [NOTICE.md](NOTICE.md).
+
+**A heartfelt thank you** to the authors and communities behind every component this tool stands on — specifically:
+
+- **Tencent's Hunyuan team** — for Hy-MT3, its official translation prompt templates (default/delimiters/terminology, used verbatim here), the GGUF releases, and the TransRubric benchmarks that let us choose quantizations on evidence rather than guesswork.
+- **Georgi Gerganov and the llama.cpp contributors** — for the inference engine that serves everything locally (including `--mmproj` vision support for OCR) under a permissive MIT license.
+- **John MacFarlane and the Pandoc contributors** — for the converter that carries DOCX/Markdown/HTML/TXT (and now ODT) into EPUB with images and links intact.
+- **Kovid Goyal and the Calibre contributors** — for `ebook-convert`, the workhorse for PDF/MOBI/AZW3 normalization on millions of machines.
+- **The Docling contributors (IBM / LF AI & Data)** — for the layout/structure extraction used as the optional PDF engine and for figure bounding boxes in the OCR pipeline.
+- **PaddlePaddle** — for PaddleOCR-VL, which reads scanned pages into structured Markdown locally.
+- **W3C, IDPF and Adobe (EPUBCheck authors)** — for the validator every output is checked against.
+- **The lxml contributors** (and libxml2 underneath) — the one runtime library this project depends on, for fast, careful XML work.
+- **Syed Tajir Hasnain (pdf2epub-ai), yihong (bilingual_book_maker), OOMOL Lab (epub-translator), and wisupai (e2m)** — for the prior art that shaped this design (see the inspiration table below; ideas only, no code taken).
+- **The GitHub awesome-copilot community** — for the `create-readme` skill this README's structure follows.
 
 **Used at runtime**
 
 | Component | Role | License | Repository |
 |---|---|---|---|
-| [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Tencent) | translation model (GGUF Q8_0; optional 7B IQ2 quality profile) | Apache-2.0 | [huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) · [7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) |
+| [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Tencent Hunyuan) | translation model + official prompt templates (default 7B-IQ2, fallback 1.8B-Q8_0) | Apache-2.0 | [huggingface.co/tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) · [7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) |
 | [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) (PaddlePaddle) | OCR page reading for scanned PDFs (GGUF + mmproj) | Apache-2.0 | [huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF) |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | model inference server | MIT | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) |
-| [Pandoc](https://pandoc.org) | DOCX/MD/HTML/TXT → EPUB | GPL-2.0-or-later | [jgm/pandoc](https://github.com/jgm/pandoc) |
-| [Calibre](https://calibre-ebook.com) | PDF / MOBI / AZW3 / ODT → EPUB | GPL-3.0 | [kovidgoyal/calibre](https://github.com/kovidgoyal/calibre) |
-| [Docling](https://github.com/docling-project/docling) | optional PDF structure extraction | MIT | [docling-project/docling](https://github.com/docling-project/docling) |
-| [EPUBCheck](https://github.com/w3c/epubcheck) (W3C/IDPF) | EPUB validation | BSD-3-Clause | [w3c/epubcheck](https://github.com/w3c/epubcheck) |
-| [lxml](https://lxml.de) | XML/XHTML parsing (only runtime dependency) | BSD-3-Clause | [lxml/lxml](https://github.com/lxml/lxml) |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (Georgi Gerganov & contributors) | local inference server for translation + OCR (`--mmproj`) | MIT | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) |
+| [Pandoc](https://pandoc.org) (John MacFarlane & contributors) | DOCX/ODT/MD/HTML/TXT → EPUB normalization | GPL-2.0-or-later | [jgm/pandoc](https://github.com/jgm/pandoc) |
+| [Calibre](https://calibre-ebook.com) (Kovid Goyal & contributors) | PDF / MOBI / AZW3 → EPUB normalization | GPL-3.0 | [kovidgoyal/calibre](https://github.com/kovidgoyal/calibre) |
+| [Docling](https://github.com/docling-project/docling) (Docling contributors) | optional PDF structure extraction + figure boxes for OCR crops | MIT | [docling-project/docling](https://github.com/docling-project/docling) |
+| [EPUBCheck](https://github.com/w3c/epubcheck) (W3C/IDPF/Adobe) | EPUB validation in the QA stage | BSD-3-Clause | [w3c/epubcheck](https://github.com/w3c/epubcheck) |
+| [lxml](https://lxml.de) (lxml contributors, on libxml2) | XML/XHTML parsing (only runtime dependency) | BSD-3-Clause | [lxml/lxml](https://github.com/lxml/lxml) |
 
 **Studied for design inspiration** (no code copied; their licenses remain with their authors)
 
 | Project | What was taken as inspiration | License |
 |---|---|---|
-| [tajirhas9/pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) | page-level QA mindset for PDF conversion | PolyForm Noncommercial 1.0.0 |
-| [yihong0618/bilingual_book_maker](https://github.com/yihong0618/bilingual_book_maker) | in-place book translation workflow | MIT |
-| [oomol-lab/epub-translator](https://github.com/oomol-lab/epub-translator) | EPUB-in-place translation approach | MIT |
-| [wisupai/e2m](https://github.com/wisupai/e2m) | everything-to-epub normalization idea | — (reference only) |
+| [tajirhas9/pdf2epub-ai](https://github.com/tajirhas9/pdf2epub-ai) (Syed Tajir Hasnain) | stage decomposition (layout → reading order → running headers → figures) and page-level QA mindset for PDF conversion — architecture ideas only, no code (PolyForm NC) | PolyForm Noncommercial 1.0.0 |
+| [yihong0618/bilingual_book_maker](https://github.com/yihong0618/bilingual_book_maker) (yihong) | in-place book translation workflow (translate the book you have, don't rebuild it) | MIT |
+| [oomol-lab/epub-translator](https://github.com/oomol-lab/epub-translator) (OOMOL Lab) | EPUB-in-place translation approach (edit text nodes, keep the container) | MIT |
+| [wisupai/e2m](https://github.com/wisupai/e2m) (wisupai) | everything-to-EPUB normalization idea that motivated routing every format through one intermediate EPUB | — (reference only) |
 
 ## FAQ
 
@@ -430,4 +467,4 @@ No. Inputs, outputs, and weights live outside the repo (`*.pdf`, `*.epub`, `*.gg
 
 ---
 
-Copyright © 2026 Valentino Merlino. All rights reserved — see [LICENSE](LICENSE). Third-party components are used under their own licenses; see [NOTICE.md](NOTICE.md). Development history, including every resolved bug, is logged in [CHANGELOG.md](CHANGELOG.md).
+Released under the **MIT License** — Copyright © 2026 Valentino Merlino; see [LICENSE](LICENSE). Third-party components keep their own licenses (full notices in [NOTICE.md](NOTICE.md)); model weights and books are never redistributed by this project. Development history, including every resolved bug, is logged in [CHANGELOG.md](CHANGELOG.md). Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
